@@ -1,14 +1,3 @@
----
-AIGC:
-  ContentProducer: '001191110102MAD55U9H0F10002'
-  ContentPropagator: '001191110102MAD55U9H0F10002'
-  Label: '1'
-  ProduceID: 'b25bf564-c2a7-4bfb-bc70-4ab5fd924509'
-  PropagateID: 'b25bf564-c2a7-4bfb-bc70-4ab5fd924509'
-  ReservedCode1: '663b29d0-ae90-4cb2-9bed-991427391379'
-  ReservedCode2: '663b29d0-ae90-4cb2-9bed-991427391379'
----
-
 # Deploy Desk · Jar 部署工作台
 
 本地运行的 Spring Boot 部署小工具，专为 Java 开发者设计：改完代码 → 浏览器点一下 → jar 自动构建、上传、重启、健康检查、失败自动回滚，全程终端风格实时日志。
