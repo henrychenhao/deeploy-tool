@@ -1,0 +1,879 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Deploy Desk · 部署工作台</title>
+<style>
+  :root {
+    --bg: #eef1f6;
+    --card: #ffffff;
+    --sidebar: #0f1b2e;
+    --sidebar-hover: #1a2a44;
+    --primary: #2563eb;
+    --primary-d: #1d4ed8;
+    --ok: #059669;
+    --err: #dc2626;
+    --warn: #d97706;
+    --text: #111827;
+    --muted: #64748b;
+    --border: #e3e8ef;
+    --term-bg: #0b1220;
+    --term-fg: #c9d7e8;
+    --term-dim: #5b6b82;
+    --radius: 12px;
+    --shadow: 0 1px 2px rgba(16,24,40,.04), 0 1px 3px rgba(16,24,40,.06);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+         background: var(--bg); color: var(--text); font-size: 14px; }
+  .app { display: flex; min-height: 100vh; }
+
+  /* ===== 侧边栏 ===== */
+  .sidebar { width: 220px; background: var(--sidebar); color: #9fb0c8;
+             display: flex; flex-direction: column; position: fixed; inset: 0 auto 0 0; z-index: 10; }
+  .logo { display: flex; align-items: center; gap: 10px; padding: 20px 20px 16px; }
+  .logo-mark { width: 34px; height: 34px; border-radius: 10px;
+               background: linear-gradient(135deg, #3b82f6, #2563eb);
+               display: flex; align-items: center; justify-content: center;
+               color: #fff; font-size: 18px; box-shadow: 0 4px 12px rgba(37,99,235,.4); }
+  .logo-text { font-size: 15px; font-weight: 700; color: #fff; letter-spacing: .2px; }
+  .logo-sub { font-size: 11px; color: #5f7290; margin-top: 2px; }
+  .nav { padding: 8px 12px; flex: 1; }
+  .nav-item { display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+              border-radius: 8px; cursor: pointer; color: #9fb2c8; font-size: 13.5px;
+              margin-bottom: 4px; transition: all .15s ease; }
+  .nav-item:hover { background: var(--sidebar-hover); color: #dbe6f5; }
+  .nav-item.active { background: var(--primary); color: #fff; box-shadow: 0 4px 12px rgba(37,99,235,.35); }
+  .nav-item .ico { font-size: 16px; width: 20px; text-align: center; }
+  .sidebar-foot { padding: 14px 20px; font-size: 11px; color: #4d5f7c; border-top: 1px solid #1a2a44;
+                  display: flex; justify-content: space-between; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: #10b981; display: inline-block;
+         box-shadow: 0 0 6px rgba(16,185,129,.8); }
+
+  /* ===== 内容区 ===== */
+  .content { flex: 1; margin-left: 220px; padding: 24px 28px 40px; max-width: 1240px; }
+  .page-head { margin-bottom: 18px; }
+  .page-head h1 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -.2px; }
+  .page-head p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+          box-shadow: var(--shadow); padding: 18px 20px; margin-bottom: 16px; }
+  .card h2 { font-size: 14px; font-weight: 600; margin: 0 0 14px; display: flex; align-items: center; gap: 8px; }
+  .card h2 .sub { font-size: 12px; color: var(--muted); font-weight: 400; }
+
+  /* 表单 */
+  .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; }
+  .field { display: flex; flex-direction: column; gap: 6px; }
+  .field label { font-size: 12px; color: var(--muted); font-weight: 500; }
+  input[type=text], input[type=password], input[type=number], select {
+    padding: 8px 11px; border: 1px solid #d8dee8; border-radius: 8px; font-size: 13.5px;
+    background: #fff; color: var(--text); transition: border-color .15s, box-shadow .15s; }
+  input:focus, select:focus { outline: none; border-color: var(--primary);
+    box-shadow: 0 0 0 3px rgba(37,99,235,.12); }
+  input::placeholder { color: #a3adbf; }
+  .radio-group { display: flex; gap: 16px; align-items: center; height: 38px; }
+  .radio-group label { display: flex; align-items: center; gap: 6px; font-size: 13.5px; color: var(--text);
+                       cursor: pointer; font-weight: 400; }
+  .radio-group input { accent-color: var(--primary); width: 15px; height: 15px; }
+
+  button { padding: 8px 18px; border: none; border-radius: 8px; cursor: pointer; font-size: 13.5px;
+           font-family: inherit; font-weight: 500; transition: all .15s ease; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  .btn-primary { background: var(--primary); color: #fff; }
+  .btn-primary:hover { background: var(--primary-d); }
+  .btn-primary:disabled { background: var(--primary); }
+  .btn-ghost { background: #fff; color: var(--text); border: 1px solid #d8dee8; }
+  .btn-ghost:hover { background: #f6f8fb; }
+  .btn-danger { background: #fff; color: var(--err); border: 1px solid #f3d1d1; }
+  .btn-danger:hover { background: #fef2f2; }
+  .btn-sm { padding: 4px 10px; font-size: 12px; border-radius: 6px; }
+  .btn-deploy { padding: 10px 26px; font-size: 14.5px; font-weight: 600; border-radius: 10px;
+                background: linear-gradient(135deg, #3b82f6, #2563eb);
+                box-shadow: 0 4px 14px rgba(37,99,235,.35); }
+  .btn-deploy:hover { transform: translateY(-1px); box-shadow: 0 6px 18px rgba(37,99,235,.4); }
+  .btn-deploy:disabled { transform: none; box-shadow: none; opacity: .6; }
+
+  .sep { border: none; border-top: 1px dashed var(--border); margin: 16px 0; }
+  .muted { color: var(--muted); font-size: 12.5px; }
+  .hint { background: #eff6ff; border: 1px solid #bfdbfe; color: #1e40af; padding: 10px 14px;
+          border-radius: 8px; font-size: 12.5px; margin-bottom: 16px; line-height: 1.7; }
+
+  /* 表格 */
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; padding: 9px 10px; font-size: 12px; color: var(--muted); font-weight: 600;
+       border-bottom: 1px solid var(--border); white-space: nowrap; }
+  td { padding: 9px 10px; border-bottom: 1px solid #f1f4f9; font-size: 13px; vertical-align: middle; }
+  tr:hover td { background: #f8fafc; }
+  .ops { display: flex; gap: 6px; }
+  .badge { display: inline-block; padding: 3px 10px; border-radius: 20px; font-size: 11.5px; font-weight: 600; }
+  .badge.RUNNING { background: #fef3c7; color: #b45309; }
+  .badge.SUCCESS { background: #d1fae5; color: #047857; }
+  .badge.FAILED { background: #fee2e2; color: #b91c1c; }
+  .badge.ROLLED_BACK { background: #ede9fe; color: #6d28d9; }
+  .tag-ok { color: var(--ok); font-weight: 600; }
+  .tag-no { color: #9aa5b4; }
+
+  /* 终端 */
+  .terminal { background: var(--term-bg); border-radius: 14px; overflow: hidden;
+              box-shadow: 0 8px 30px rgba(11,18,32,.35); margin-top: 6px; }
+  .terminal-head { display: flex; align-items: center; gap: 12px; padding: 11px 16px;
+                   background: rgba(255,255,255,.04); border-bottom: 1px solid rgba(255,255,255,.07); }
+  .t-dots { display: flex; gap: 6px; }
+  .t-dots i { width: 11px; height: 11px; border-radius: 50%; display: block; }
+  .t-dots i:nth-child(1) { background: #ff5f57; } .t-dots i:nth-child(2) { background: #febc2e; }
+  .t-dots i:nth-child(3) { background: #28c840; }
+  .terminal-title { color: var(--term-dim); font-size: 12px; font-family: "SF Mono", Menlo, monospace; flex: 1; }
+  .terminal-status { font-size: 12px; font-weight: 600; display: flex; align-items: center; gap: 6px; }
+  .terminal-status .st-dot { width: 8px; height: 8px; border-radius: 50%; }
+  .terminal-status.idle .st-dot { background: var(--term-dim); }
+  .terminal-status.running .st-dot { background: var(--warn); animation: pulse 1.2s infinite; }
+  .terminal-status.ok .st-dot { background: var(--ok); }
+  .terminal-status.fail .st-dot { background: var(--err); }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .3; } }
+  .terminal-body { padding: 14px 16px; }
+  .progress-wrap { height: 6px; background: #1c2a42; border-radius: 3px; overflow: hidden; margin-bottom: 10px; display: none; }
+  .progress-bar { height: 100%; background: linear-gradient(90deg, #3b82f6, #22d3ee); width: 0;
+                  transition: width .2s ease; }
+  #progress-text { color: var(--term-dim); font-size: 12px; margin-bottom: 8px; font-family: Menlo, monospace; }
+  .log-box { color: var(--term-fg); font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px;
+             line-height: 1.75; min-height: 300px; max-height: 460px; overflow: auto;
+             white-space: pre-wrap; word-break: break-all; }
+  .log-box .ln-ok { color: #34d399; } .log-box .ln-fail { color: #f87171; }
+  .log-box .ln-warn { color: #fbbf24; } .log-box .ln-dim { color: var(--term-dim); }
+
+  /* 版本历史 */
+  .versions-card h2 .chip { background: #eef2ff; color: #4338ca; font-size: 11px; padding: 2px 8px;
+                            border-radius: 20px; font-weight: 600; }
+
+  .pagination { display: flex; gap: 8px; align-items: center; justify-content: center; margin-top: 14px; }
+  .empty { text-align: center; padding: 34px 0; color: #9aa5b4; }
+  .empty .big { font-size: 30px; margin-bottom: 8px; }
+
+  .modal-bg { position: fixed; inset: 0; background: rgba(10,15,28,.5); display: none;
+              align-items: center; justify-content: center; z-index: 99; }
+  .modal-bg.show { display: flex; }
+  .modal { background: var(--card); border-radius: 14px; padding: 22px; width: 800px; max-width: 94vw;
+           max-height: 88vh; overflow: auto; box-shadow: 0 20px 60px rgba(0,0,0,.3); }
+  .modal h2 { margin: 0 0 8px; font-size: 16px; }
+  .modal pre { background: var(--term-bg); color: var(--term-fg); padding: 14px; border-radius: 10px;
+               font-size: 12px; max-height: 56vh; overflow: auto; white-space: pre-wrap; word-break: break-all;
+               font-family: Menlo, monospace; line-height: 1.7; }
+  .info-line { display: flex; gap: 18px; flex-wrap: wrap; color: var(--muted); font-size: 12px; margin-bottom: 12px; }
+
+  @media (max-width: 900px) {
+    .sidebar { width: 64px; } .sidebar .logo-text, .sidebar .logo-sub, .sidebar .nav-item span, .sidebar-foot span:last-child { display: none; }
+    .content { margin-left: 64px; padding: 16px; }
+    .form-grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- ===== 侧边栏 ===== -->
+  <aside class="sidebar">
+    <div class="logo">
+      <div class="logo-mark">⬇</div>
+      <div>
+        <div class="logo-text">部署工作台</div>
+        <div class="logo-sub">Jar Deploy Desk</div>
+      </div>
+    </div>
+    <nav>
+      <div class="nav-item active" data-tab="deploy" onclick="switchTab('deploy')">
+        <span class="ico">🚀</span><span>一键部署</span>
+      </div>
+      <div class="nav-item" data-tab="config" onclick="switchTab('config')">
+        <span class="ico">⚙️</span><span>配置管理</span>
+      </div>
+      <div class="nav-item" data-tab="history" onclick="switchTab('history')">
+        <span class="ico">📋</span><span>部署历史</span>
+      </div>
+    </nav>
+    <div class="sidebar-foot"><span><span class="dot"></span> 本机运行</span><span>v1.0</span></div>
+  </aside>
+
+  <!-- ===== 主内容 ===== -->
+  <main class="content">
+
+    <!-- ===== 一键部署 ===== -->
+    <section id="tab-deploy">
+      <div class="page-head">
+        <h1>一键部署</h1>
+        <p>选服务器与服务 → 选择 jar 来源 → 开始部署，全程实时日志输出</p>
+      </div>
+
+      <div class="card">
+        <h2>部署配置</h2>
+        <div class="form-grid">
+          <div class="field">
+            <label>服务器</label>
+            <select id="d-server" onchange="onServerChange()"><option value="">请选择服务器</option></select>
+          </div>
+          <div class="field">
+            <label>服务</label>
+            <select id="d-service" onchange="onServiceChange()"><option value="">请选择服务</option></select>
+          </div>
+          <div class="field">
+            <label>jar 来源</label>
+            <div class="radio-group">
+              <label><input type="radio" name="src" value="build" onchange="onSrcChange()"> 构建并部署</label>
+              <label><input type="radio" name="src" value="auto" checked onchange="onSrcChange()"> 自动构建</label>
+              <label><input type="radio" name="src" value="upload" onchange="onSrcChange()"> 上传文件</label>
+            </div>
+          </div>
+        </div>
+
+        <div id="build-box" style="display:none;margin-top:14px">
+          <div class="field">
+            <label>构建并部署</label>
+            <div class="muted" id="build-info">将执行该服务配置的构建命令，成功后自动部署本次产物（带新鲜度校验，绝不部署旧包）</div>
+          </div>
+        </div>
+
+        <div id="auto-box" style="display:none;margin-top:14px">
+          <div class="field">
+            <label>最新构建</label>
+            <div style="display:flex;gap:10px;align-items:center">
+              <span id="auto-info" class="muted">点击右侧按钮扫描本地 target 目录</span>
+              <button class="btn-ghost btn-sm" onclick="scanLatestBuild()">🔍 扫描</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="upload-box" style="display:none;margin-top:14px">
+          <div class="field">
+            <label>选择 jar 文件</label>
+            <input type="file" id="d-file" accept=".jar" onchange="onFilePick()">
+            <div id="file-info" class="muted" style="margin-top:4px"></div>
+          </div>
+        </div>
+
+        <div id="d-service-info" class="muted" style="margin-top:12px"></div>
+
+        <hr class="sep">
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+          <button id="btn-deploy" class="btn-deploy" onclick="startDeploy()">开始部署</button>
+          <button class="btn-ghost" onclick="clearLog()">清空日志</button>
+          <span id="deploy-status" class="muted"></span>
+        </div>
+      </div>
+
+      <!-- 版本历史 -->
+      <div class="card versions-card" id="version-box" style="display:none">
+        <h2><span class="icon">📦</span> 版本历史 <span class="sub">本地/MinIO 快照，可一键回滚</span></h2>
+        <table>
+          <thead><tr><th>版本</th><th>部署时间</th><th>来源</th><th>大小</th><th>状态</th><th>操作</th></tr></thead>
+          <tbody id="version-tbody"></tbody>
+        </table>
+      </div>
+
+      <!-- 终端 -->
+      <div class="terminal">
+        <div class="terminal-head">
+          <div class="t-dots"><i></i><i></i><i></i></div>
+          <div class="terminal-title" id="terminal-title">deploy-tool ~ 实时输出</div>
+          <div class="terminal-status idle" id="terminal-status"><span class="st-dot"></span><span id="terminal-status-text">待命</span></div>
+        </div>
+        <div class="terminal-body">
+          <div class="progress-wrap" id="progress-wrap"><div class="progress-bar" id="progress-bar"></div></div>
+          <div id="progress-text"></div>
+          <div class="log-box" id="log-box">等待部署… 选择服务器与服务，点击「开始部署」。</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== 配置管理 ===== -->
+    <section id="tab-config" style="display:none">
+      <div class="page-head">
+        <h1>配置管理</h1>
+        <p>一个「服务器」= 一个项目环境；服务器下挂多个「服务」（jar 部署目标）。密码 AES 加密落库，永不回传。</p>
+      </div>
+
+      <div class="card">
+        <h2>🔨 构建环境 <span class="sub">用于「构建并部署」</span></h2>
+        <div class="form-grid">
+          <div class="field"><label>Maven 路径（mvn 可执行文件）</label><input type="text" id="b-mvn" placeholder="/Users/xxx/apache-maven-3.8.1/bin/mvn"></div>
+          <div class="field"><label>JAVA_HOME（构建用的 JDK）</label><input type="text" id="b-jdk" placeholder="/Library/Java/JavaVirtualMachines/jdk1.8.0_251.jdk/Contents/Home"></div>
+          <div class="field"><label>settings.xml（选填）</label><input type="text" id="b-settings" placeholder="留空用默认 ~/.m2/settings.xml"></div>
+          <div class="field"><label>构建超时（秒）</label><input type="number" id="b-timeout" value="900" min="60" max="3600"></div>
+        </div>
+        <div style="margin-top:14px;display:flex;gap:8px;align-items:center">
+          <button class="btn-primary" onclick="saveBuildCfg()">保存配置</button>
+          <span id="build-status" class="muted"></span>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>☁️ MinIO 版本库 <span class="sub">jar 版本归档中心</span></h2>
+        <div class="form-grid">
+          <div class="field"><label>Endpoint</label><input type="text" id="m-endpoint" placeholder="http://minio.example.com:9000"></div>
+          <div class="field"><label>AccessKey</label><input type="text" id="m-ak" placeholder="access key"></div>
+          <div class="field"><label>SecretKey</label><input type="password" id="m-sk" placeholder="新建必填，编辑留空不修改"></div>
+          <div class="field"><label>Bucket</label><input type="text" id="m-bucket" placeholder="deployjar"></div>
+        </div>
+        <div style="margin-top:14px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <button class="btn-primary" onclick="saveMinio()">保存配置</button>
+          <button class="btn-ghost" onclick="testMinio()">测试连接</button>
+          <span id="minio-status" class="muted"></span>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>🖥️ 服务器列表 <span class="sub">换项目 = 新增一个服务器</span></h2>
+        <table>
+          <thead><tr><th>名称</th><th>地址</th><th>端口</th><th>用户名</th><th>密码</th><th>sudo</th><th>备注</th><th>操作</th></tr></thead>
+          <tbody id="server-tbody"></tbody>
+        </table>
+        <hr class="sep">
+        <h2 id="server-form-title">新增服务器</h2>
+        <div class="form-grid">
+          <div class="field"><label>名称 *</label><input type="text" id="s-name" placeholder="测试环境-项目A"></div>
+          <div class="field"><label>Host *</label><input type="text" id="s-host" placeholder="192.168.x.x"></div>
+          <div class="field"><label>端口</label><input type="number" id="s-port" value="22"></div>
+          <div class="field"><label>用户名 *</label><input type="text" id="s-user" placeholder="root"></div>
+          <div class="field"><label>SSH 密码</label><input type="password" id="s-pwd" placeholder="新建必填，编辑留空不修改"></div>
+          <div class="field"><label>备注</label><input type="text" id="s-remark"></div>
+        </div>
+        <div style="margin-top:12px;display:flex;gap:20px;align-items:center;flex-wrap:wrap">
+          <label class="radio-group" style="height:auto"><input type="checkbox" id="s-sudo" onchange="onSudoToggle()" style="width:15px;height:15px;accent-color:var(--primary)"> 重启命令用 sudo 提权</label>
+          <div class="field" id="s-sudo-pwd-field" style="display:none;flex:1;min-width:240px">
+            <label>sudo 密码（当前登录用户密码）</label>
+            <input type="password" id="s-sudo-pwd" placeholder="留空不修改，通常和登录密码相同">
+          </div>
+        </div>
+        <div style="margin-top:14px;display:flex;gap:8px">
+          <button class="btn-primary" onclick="saveServer()">保存服务器</button>
+          <button class="btn-ghost" onclick="resetServerForm()">清空</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>📦 服务列表 <span class="sub">一个服务 = 一个 jar 部署目标</span></h2>
+        <div style="display:flex;gap:10px;margin-bottom:12px">
+          <div class="field">
+            <label>按服务器过滤</label>
+            <select id="cfg-server-filter" onchange="loadServices()"><option value="">全部</option></select>
+          </div>
+        </div>
+        <table>
+          <thead><tr><th>名称</th><th>所属服务器</th><th>目录</th><th>jar名</th><th>启动命令</th><th>保留版本</th><th>健康检查</th><th>构建</th><th>操作</th></tr></thead>
+          <tbody id="service-tbody"></tbody>
+        </table>
+        <hr class="sep">
+        <h2 id="service-form-title">新增服务</h2>
+        <div class="form-grid">
+          <div class="field"><label>所属服务器 *</label><select id="a-server"></select></div>
+          <div class="field"><label>服务名 *</label><input type="text" id="a-name" placeholder="ERP服务"></div>
+          <div class="field"><label>部署目录 *</label><input type="text" id="a-dir" placeholder="/opt/app/erp"></div>
+          <div class="field"><label>jar 名 *</label><input type="text" id="a-jar" placeholder="erp-service.jar"></div>
+          <div class="field"><label>启动命令</label><input type="text" id="a-cmd" value="sh start.sh"></div>
+          <div class="field"><label>保留版本数</label><input type="number" id="a-keep" value="5" min="1" max="20"></div>
+          <div class="field" style="grid-column: 1/-1"><label>本地项目路径（选填，用于自动构建）</label><input type="text" id="a-local" placeholder="/Users/you/projects/erp-service"></div>
+          <div class="field" style="grid-column: 1/-1"><label>构建命令（选配，勾选「构建并部署」时执行）</label><input type="text" id="a-build" placeholder="mvn clean install -DskipTests -Dmaven.pmd.skip=true -Dcheckstyle.skip=true -Dpmd.skip=true"></div>
+          <div class="field" style="grid-column: 1/-1"><label>健康检查地址（选填，在服务器上探测；如 http://localhost:9036/wms/api/actuator/health）</label><input type="text" id="a-health" placeholder="http://localhost:9036/wms/api/actuator/health"></div>
+          <div class="field"><label>接受状态码（逗号分隔）</label><input type="text" id="a-health-codes" placeholder="200 或 200,401（鉴权拦截也算存活）"></div>
+          <div class="field"><label>健康等待时长（秒）</label><input type="number" id="a-health-timeout" value="120" min="10" max="600"></div>
+          <div class="field"><label>失败自动回滚</label>
+            <div class="radio-group" style="height:38px">
+              <label style="cursor:pointer"><input type="checkbox" id="a-auto-rollback" checked style="width:15px;height:15px;accent-color:var(--primary)"> 健康检查未通过时自动回滚到部署前版本
+            </div>
+          </div>
+          <div class="field"><label>备注</label><input type="text" id="a-remark"></div>
+        </div>
+        <div style="margin-top:14px;display:flex;gap:8px">
+          <button class="btn-primary" onclick="saveService()">保存服务</button>
+          <button class="btn-ghost" onclick="resetServiceForm()">清空</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== 部署历史 ===== -->
+    <section id="tab-history" style="display:none">
+      <div class="page-head">
+        <h1>部署历史</h1>
+        <p>每次部署的完整记录，可查看日志或一键回滚</p>
+      </div>
+      <div class="card">
+        <table>
+          <thead><tr><th>ID</th><th>服务器</th><th>服务</th><th>来源</th><th>状态</th><th>开始时间</th><th>耗时</th><th>操作</th></tr></thead>
+          <tbody id="history-tbody"></tbody>
+        </table>
+        <div class="pagination">
+          <button class="btn-ghost btn-sm" id="pg-prev" onclick="changePage(-1)">← 上一页</button>
+          <span id="pg-info" class="muted"></span>
+          <button class="btn-ghost btn-sm" id="pg-next" onclick="changePage(1)">下一页 →</button>
+        </div>
+      </div>
+    </section>
+
+  </main>
+</div>
+
+<!-- 详情弹窗 -->
+<div class="modal-bg" id="detail-modal" onclick="if(event.target===this)closeDetail()">
+  <div class="modal">
+    <h2 id="detail-title">部署详情</h2>
+    <div class="info-line" id="detail-meta"></div>
+    <pre id="detail-log"></pre>
+    <div style="margin-top:14px;text-align:right">
+      <button class="btn-ghost" onclick="closeDetail()">关闭</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// ===== 通用 =====
+const $ = id => document.getElementById(id);
+async function api(method, url, body) {
+  const opt = { method, headers: {} };
+  if (body instanceof FormData) { opt.body = body; }
+  else if (body) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
+  const res = await fetch(url, opt);
+  const text = await res.text();
+  let data; try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+  if (!res.ok) throw new Error((data && data.message) || ('HTTP ' + res.status));
+  return data;
+}
+function readable(b) {
+  if (b < 1024) return b + 'B';
+  if (b < 1048576) return (b/1024).toFixed(1)+'KB';
+  if (b < 1073741824) return (b/1048576).toFixed(1)+'MB';
+  return (b/1073741824).toFixed(2)+'GB';
+}
+function esc(s) { return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+// ===== Tab 切换 =====
+function switchTab(name) {
+  document.querySelectorAll('.nav-item').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
+  document.querySelectorAll('section[id^=tab-]').forEach(s => s.style.display = 'none');
+  $('tab-' + name).style.display = '';
+  if (name === 'config') { loadServersAll(); loadCfgServerFilter(); loadServices(); loadMinio(); loadBuildCfg(); }
+  if (name === 'history') { loadHistory(0); }
+}
+
+// ===== 终端状态 =====
+function setTerminal(status, text) {
+  const el = $('terminal-status');
+  el.className = 'terminal-status ' + status;
+  $('terminal-status-text').textContent = text;
+}
+
+// ===== 一键部署 =====
+let servers = [], services = [];
+
+async function loadServersForDeploy() {
+  try {
+    servers = await api('GET', '/api/servers');
+  } catch(e) { servers = []; }
+  const sel = $('d-server');
+  sel.innerHTML = '<option value="">请选择服务器</option>' + servers.map(s =>
+    `<option value="${s.id}">${s.name} (${s.host})</option>`).join('');
+}
+function onServerChange() {
+  const sid = +$('d-server').value;
+  loadServicesForServer(sid);
+}
+async function loadServicesForServer(sid) {
+  const sel = $('d-service');
+  if (!sid) { sel.innerHTML = '<option value="">请选择服务</option>'; $('d-service-info').textContent=''; hideVersions(); return; }
+  const list = await api('GET', '/api/apps?serverId=' + sid);
+  sel.innerHTML = '<option value="">请选择服务</option>' + list.map(s =>
+    `<option value="${s.id}">${s.name}</option>`).join('');
+}
+function onServiceChange() {
+  const sid = +$('d-service').value;
+  if (sid) { loadVersions(sid); } else { hideVersions(); }
+}
+function onSrcChange() {
+  const v = document.querySelector('input[name=src]:checked').value;
+  $('build-box').style.display = v === 'build' ? '' : 'none';
+  $('auto-box').style.display = v === 'auto' ? '' : 'none';
+  $('upload-box').style.display = v === 'upload' ? '' : 'none';
+}
+function onFilePick() {
+  const f = $('d-file').files[0];
+  $('file-info').textContent = f ? `已选择：${f.name}（${readable(f.size)}）` : '';
+}
+async function scanLatestBuild() {
+  const sid = +$('d-service').value;
+  if (!sid) { alert('请先选择服务'); return; }
+  const r = await api('GET', `/api/apps/${sid}/latest-build`);
+  if (!r.ready) { $('auto-info').textContent = r.message; return; }
+  $('auto-info').innerHTML = `✅ <b>${esc(r.fileName)}</b>（${r.sizeReadable}，构建于 ${r.buildTime}）`;
+}
+
+// ===== 版本管理 =====
+async function loadVersions(sid) {
+  $('version-box').style.display = '';
+  try {
+    const list = await api('GET', '/api/deploy/versions?serviceId=' + sid);
+    $('version-tbody').innerHTML = list.map(v => {
+      const cur = v.isCurrent ? '<span class="badge SUCCESS">当前运行</span>' : '';
+      const btnRollback = v.isCurrent ? '' :
+        `<button class="btn-ghost btn-sm" onclick="rollback(${v.id},'${(v.source||'').replace(/'/g,'')}')">↩ 回滚</button>`;
+      const btnDel = v.isCurrent ? '' :
+        `<button class="btn-danger btn-sm" onclick="delVersion(${v.id})">删除</button>`;
+      return `<tr>
+        <td><b>#${v.id}</b></td><td>${v.deployTime||'-'}</td>
+        <td class="muted">${esc(v.source||'-')}</td><td>${v.sizeReadable||'-'}</td>
+        <td>${cur}</td><td class="ops">${btnRollback}${btnDel}</td>
+      </tr>`;
+    }).join('') || '<tr><td colspan=6 class="empty"><div class="big">📦</div>暂无版本记录，部署一次后自动生成</td></tr>';
+  } catch (e) {
+    $('version-tbody').innerHTML = `<tr><td colspan=6 class="empty">加载版本失败: ${esc(e.message)}</td></tr>`;
+  }
+}
+function hideVersions() { $('version-box').style.display = 'none'; }
+async function rollback(versionId, src) {
+  if (!confirm('确定回滚到版本 #' + versionId + '？\n\n会用该版本的 jar 重新部署并重启服务。')) return;
+  try {
+    const res = await api('POST', '/api/deploy/rollback/' + versionId);
+    if (!res.ok) throw new Error(res.message);
+    switchTab('deploy');
+    clearLog();
+    appendLog('==== 回滚到版本 #' + versionId + ' ====');
+    subscribeSse(res.data.recordId);
+  } catch (e) { alert('回滚失败: ' + e.message); }
+}
+async function delVersion(id) {
+  if (!confirm('删除该版本的本地快照文件？此操作不可恢复。')) return;
+  try { await api('DELETE', '/api/deploy/versions/' + id); loadVersions(+$('d-service').value); }
+  catch (e) { alert(e.message); }
+}
+
+// ===== 部署 =====
+let es = null;
+async function startDeploy() {
+  const sid = +$('d-service').value;
+  if (!sid) { alert('请先选择服务'); return; }
+  const src = document.querySelector('input[name=src]:checked').value;
+  $('btn-deploy').disabled = true;
+  $('deploy-status').textContent = '';
+  setTerminal('running', '部署中…');
+  clearLog();
+  appendLog('==== 准备部署 ====');
+  try {
+    let res;
+    if (src === 'build') {
+      res = await api('POST', `/api/deploy?serviceId=${sid}&build=true`);
+    } else if (src === 'upload') {
+      const f = $('d-file').files[0];
+      if (!f) { alert('请选择 jar 文件'); $('btn-deploy').disabled=false; setTerminal('idle','待命'); return; }
+      const fd = new FormData();
+      fd.append('serviceId', sid);
+      fd.append('file', f);
+      res = await api('POST', '/api/deploy', fd);
+    } else {
+      res = await api('POST', `/api/deploy?serviceId=${sid}`);
+    }
+    if (!res.ok) throw new Error(res.message);
+    const rid = res.data.recordId;
+    $('terminal-title').textContent = `deploy-tool ~ 任务 #${rid}`;
+    appendLog(`已创建部署任务 #${rid}，订阅实时日志…`);
+    subscribeSse(rid);
+  } catch (e) {
+    appendLog('❌ ' + e.message);
+    $('btn-deploy').disabled = false;
+    setTerminal('fail', '部署失败');
+  }
+}
+function subscribeSse(rid) {
+  if (es) es.close();
+  $('progress-wrap').style.display = 'block';
+  es = new EventSource(`/api/deploy/${rid}/sse`);
+  es.onmessage = e => appendLog(e.data);
+  es.addEventListener('progress', e => {
+    const d = JSON.parse(e.data);
+    $('progress-bar').style.width = d.percent + '%';
+    $('progress-text').textContent = `上传中 ${readable(d.done)} / ${readable(d.total)}（${d.percent}%）`;
+  });
+  es.onerror = () => { /* 连接断开或完成 */ };
+  const checker = setInterval(() => {
+    const txt = $('log-box').textContent;
+    if (txt.includes('已结束')) {
+      clearInterval(checker); es.close(); es = null;
+      const ok = txt.includes('部署成功 ✅');
+      const rb = txt.includes('已自动回滚');
+      $('btn-deploy').disabled = false;
+      $('progress-bar').style.width = '100%';
+      $('progress-text').textContent = '';
+      setTerminal(ok ? 'ok' : 'fail', ok ? '部署成功' : (rb ? '失败·已自动回滚' : '部署失败'));
+      const sid = +$('d-service').value;
+      if (sid) loadVersions(sid);
+    }
+  }, 800);
+}
+function appendLog(line) {
+  const box = $('log-box');
+  if (box.textContent.includes('等待部署')) box.textContent = '';
+  let cls = '';
+  if (line.includes('✅') || line.includes('成功')) cls = 'ln-ok';
+  else if (line.includes('❌') || line.includes('失败')) cls = 'ln-fail';
+  else if (line.includes('执行重启') || line.includes('替换')) cls = 'ln-warn';
+  else if (line.startsWith('====')) cls = 'ln-dim';
+  box.innerHTML += `<span class="${cls}">${esc(line)}</span>\n`;
+  box.scrollTop = box.scrollHeight;
+}
+function clearLog() {
+  $('log-box').textContent = '';
+  $('progress-bar').style.width = '0';
+  $('progress-text').textContent = '';
+  $('terminal-title').textContent = 'deploy-tool ~ 实时输出';
+  setTerminal('idle', '待命');
+}
+
+// ===== 配置管理 =====
+let editServerId = null, editServiceId = null;
+
+// ===== 构建环境 =====
+async function loadBuildCfg() {
+  try {
+    const c = await api('GET', '/api/build-config');
+    $('b-mvn').value = c.mavenExecutable || '';
+    $('b-jdk').value = c.javaHome || '';
+    $('b-settings').value = c.settingsXmlPath || '';
+    $('b-timeout').value = c.buildTimeoutSec || 900;
+    $('build-status').textContent = c.message || '';
+    $('build-status').style.color = c.configured ? 'var(--ok)' : 'var(--muted)';
+  } catch (e) { $('build-status').textContent = '加载失败: ' + e.message; }
+}
+async function saveBuildCfg() {
+  const body = {
+    mavenExecutable: $('b-mvn').value.trim(),
+    javaHome: $('b-jdk').value.trim(),
+    settingsXmlPath: $('b-settings').value.trim(),
+    buildTimeoutSec: +$('b-timeout').value || 900
+  };
+  if (!body.mavenExecutable || !body.javaHome) { alert('Maven 路径/JAVA_HOME 必填'); return; }
+  try {
+    const r = await api('POST', '/api/build-config', body);
+    $('build-status').textContent = '已保存 ✓';
+    $('build-status').style.color = 'var(--ok)';
+  } catch (e) { alert('保存失败: ' + e.message); }
+}
+
+async function loadMinio() {
+  try {
+    const c = await api('GET', '/api/minio/config');
+    $('m-endpoint').value = c.endpoint || '';
+    $('m-ak').value = c.accessKey || '';
+    $('m-bucket').value = c.bucket || '';
+    $('m-sk').value = '';
+    $('minio-status').textContent = c.message || '';
+    $('minio-status').style.color = c.configured ? 'var(--ok)' : 'var(--muted)';
+  } catch (e) { $('minio-status').textContent = '加载失败: ' + e.message; }
+}
+async function saveMinio() {
+  const body = {
+    endpoint: $('m-endpoint').value.trim(),
+    accessKey: $('m-ak').value.trim(),
+    secretKey: $('m-sk').value,
+    bucket: $('m-bucket').value.trim()
+  };
+  if (!body.endpoint || !body.accessKey || !body.bucket) { alert('Endpoint/AccessKey/Bucket 必填'); return; }
+  try {
+    const r = await api('POST', '/api/minio/config', body);
+    $('minio-status').textContent = '已保存 ✓';
+    $('minio-status').style.color = 'var(--ok)';
+    $('m-sk').value = '';
+  } catch (e) { alert('保存失败: ' + e.message); }
+}
+async function testMinio() {
+  const body = {
+    endpoint: $('m-endpoint').value.trim(),
+    accessKey: $('m-ak').value.trim(),
+    secretKey: $('m-sk').value,
+    bucket: $('m-bucket').value.trim()
+  };
+  if (!body.endpoint || !body.accessKey || !body.bucket) { alert('Endpoint/AccessKey/Bucket 必填'); return; }
+  try {
+    const r = await api('POST', '/api/minio/test', body);
+    alert((r.ok ? '✅ ' : '❌ ') + r.message);
+  } catch (e) { alert('测试失败: ' + e.message); }
+}
+
+async function loadServersAll() {
+  servers = await api('GET', '/api/servers');
+  $('server-tbody').innerHTML = servers.map(s => `
+    <tr>
+      <td><b>${esc(s.name)}</b></td><td>${esc(s.host)}</td><td>${s.port}</td><td>${esc(s.username)}</td>
+      <td>${s.hasPassword ? '<span class="tag-ok">已设置</span>' : '<span class="tag-no">未设置</span>'}</td>
+      <td>${s.sudoEnabled ? '<span class="tag-ok">已启用</span>' : '<span class="tag-no">-</span>'}</td>
+      <td>${esc(s.remark||'')}</td>
+      <td class="ops">
+        <button class="btn-ghost btn-sm" onclick="testConn(${s.id})">测试</button>
+        <button class="btn-ghost btn-sm" onclick="editServer(${s.id})">编辑</button>
+        <button class="btn-danger btn-sm" onclick="delServer(${s.id})">删除</button>
+      </td>
+    </tr>`).join('') || '<tr><td colspan=8 class="empty"><div class="big">🖥️</div>暂无服务器，在下方添加第一个</td></tr>';
+  $('a-server').innerHTML = '<option value="">请选择</option>' + servers.map(s =>
+    `<option value="${s.id}">${s.name}</option>`).join('');
+}
+function loadCfgServerFilter() {
+  $('cfg-server-filter').innerHTML = '<option value="">全部</option>' + servers.map(s =>
+    `<option value="${s.id}">${s.name}</option>`).join('');
+}
+function editServer(id) {
+  const s = servers.find(x => x.id === id);
+  editServerId = id;
+  $('server-form-title').textContent = '编辑服务器 #' + id;
+  $('s-name').value = s.name; $('s-host').value = s.host; $('s-port').value = s.port;
+  $('s-user').value = s.username; $('s-pwd').value = ''; $('s-remark').value = s.remark || '';
+  $('s-sudo').checked = s.sudoEnabled || false;
+  onSudoToggle();
+  $('s-sudo-pwd').value = '';
+  $('server-form-title').scrollIntoView({behavior:'smooth', block:'center'});
+}
+function resetServerForm() {
+  editServerId = null;
+  $('server-form-title').textContent = '新增服务器';
+  ['s-name','s-host','s-user','s-pwd','s-remark','s-sudo-pwd'].forEach(i => $(i).value='');
+  $('s-port').value = 22;
+  $('s-sudo').checked = false;
+  onSudoToggle();
+}
+function onSudoToggle() {
+  $('s-sudo-pwd-field').style.display = $('s-sudo').checked ? '' : 'none';
+}
+async function saveServer() {
+  const body = {
+    name: $('s-name').value.trim(), host: $('s-host').value.trim(),
+    port: +$('s-port').value || 22, username: $('s-user').value.trim(),
+    password: $('s-pwd').value, remark: $('s-remark').value.trim(),
+    sudoEnabled: $('s-sudo').checked, sudoPassword: $('s-sudo-pwd').value
+  };
+  if (!body.name || !body.host || !body.username) { alert('名称/Host/用户名 必填'); return; }
+  if (!editServerId && !body.password) { alert('新建服务器必须填写密码'); return; }
+  if (body.sudoEnabled && !editServerId && !body.sudoPassword) { alert('启用 sudo 后必须填写 sudo 密码'); return; }
+  try {
+    if (editServerId) await api('PUT', `/api/servers/${editServerId}`, body);
+    else await api('POST', '/api/servers', body);
+    resetServerForm(); await loadServersAll(); loadCfgServerFilter();
+  } catch (e) { alert(e.message); }
+}
+async function delServer(id) {
+  if (!confirm('删除该服务器及其下所有服务配置？')) return;
+  try { await api('DELETE', `/api/servers/${id}`); loadServersAll(); loadCfgServerFilter(); loadServices(); }
+  catch (e) { alert(e.message); }
+}
+async function testConn(id) {
+  const r = await api('POST', `/api/servers/${id}/test`);
+  alert((r.ok ? '✅ ' : '❌ ') + r.message);
+}
+
+async function loadServices() {
+  const fid = $('cfg-server-filter').value;
+  const url = fid ? `/api/apps?serverId=${fid}` : '/api/apps';
+  const list = await api('GET', url);
+  $('service-tbody').innerHTML = list.map(s => {
+    const srv = servers.find(x => x.id === s.serverId);
+    const health = s.healthCheckUrl
+      ? `<span class="tag-ok" title="${esc(s.healthCheckUrl)}">已启用</span>`
+      : '<span class="tag-no">未配置</span>';
+    return `<tr>
+      <td><b>${esc(s.name)}</b></td><td>${srv ? esc(srv.name) : '#' + s.serverId}</td>
+      <td class="muted">${esc(s.deployDir)}</td><td>${esc(s.jarName)}</td><td class="muted">${esc(s.startCommand)}</td>
+      <td>${s.keepVersions || 5}</td><td>${health}</td>
+      <td>${s.buildCommand ? '<span class="tag-ok">已配置</span>' : '<span class="tag-no">未配置</span>'}</td>
+      <td class="ops">
+        <button class="btn-ghost btn-sm" onclick="editService(${s.id})">编辑</button>
+        <button class="btn-danger btn-sm" onclick="delService(${s.id})">删除</button>
+      </td>
+    </tr>`;
+  }).join('') || '<tr><td colspan=9 class="empty"><div class="big">📦</div>暂无服务，在下方添加</td></tr>';
+}
+function editService(id) {
+  api('GET', '/api/apps').then(list => {
+    const s = list.find(x => x.id === id);
+    editServiceId = id;
+    $('service-form-title').textContent = '编辑服务 #' + id;
+    $('a-server').value = s.serverId; $('a-name').value = s.name;
+    $('a-dir').value = s.deployDir; $('a-jar').value = s.jarName;
+    $('a-cmd').value = s.startCommand;     $('a-local').value = s.localProjectPath || '';
+    $('a-build').value = s.buildCommand || '';
+    $('a-health').value = s.healthCheckUrl || '';
+    $('a-health-codes').value = s.healthCheckCodes || '';
+    $('a-health-timeout').value = s.healthTimeoutSec || 120;
+    $('a-auto-rollback').checked = s.autoRollback !== false;
+    $('a-remark').value = s.remark || ''; $('a-keep').value = s.keepVersions || 5;
+    $('service-form-title').scrollIntoView({behavior:'smooth', block:'center'});
+  });
+}
+function resetServiceForm() {
+  editServiceId = null;
+  $('service-form-title').textContent = '新增服务';
+  ['a-name','a-dir','a-jar','a-local','a-remark','a-health','a-health-codes','a-build'].forEach(i => $(i).value='');
+  $('a-cmd').value = 'sh start.sh'; $('a-keep').value = 5;
+  $('a-health-timeout').value = 120;
+  $('a-auto-rollback').checked = true;
+  if ($('a-server').options[0]) $('a-server').selectedIndex = 0;
+}
+async function saveService() {
+  const body = {
+    id: editServiceId, serverId: +$('a-server').value,
+    name: $('a-name').value.trim(), deployDir: $('a-dir').value.trim(),
+    jarName: $('a-jar').value.trim(), startCommand: $('a-cmd').value.trim() || 'sh start.sh',
+    keepVersions: +$('a-keep').value || 5, localProjectPath: $('a-local').value.trim(),
+    buildCommand: $('a-build').value.trim(),
+    healthCheckUrl: $('a-health').value.trim(),
+    healthCheckCodes: $('a-health-codes').value.trim(),
+    healthTimeoutSec: +$('a-health-timeout').value || 120,
+    autoRollback: $('a-auto-rollback').checked,
+    remark: $('a-remark').value.trim()
+  };
+  if (!body.serverId || !body.name || !body.deployDir || !body.jarName) { alert('所属服务器/服务名/目录/jar名 必填'); return; }
+  try {
+    if (editServiceId) await api('PUT', `/api/apps/${editServiceId}`, body);
+    else { delete body.id; await api('POST', '/api/apps', body); }
+    resetServiceForm(); loadServices();
+  } catch (e) { alert(e.message); }
+}
+async function delService(id) {
+  if (!confirm('删除该服务配置？')) return;
+  try { await api('DELETE', `/api/apps/${id}`); loadServices(); } catch (e) { alert(e.message); }
+}
+
+// ===== 部署历史 =====
+let histPage = 0, histTotal = 0;
+async function loadHistory(page) {
+  histPage = page;
+  const r = await api('GET', `/api/deploy/records?page=${page}&size=15`);
+  $('history-tbody').innerHTML = r.content.map(x => {
+    const rollbackBtn = (x.status === 'SUCCESS' && x.versionId) ?
+      `<button class="btn-ghost btn-sm" onclick="rollback(${x.versionId},'回滚')">↩ 回滚</button>` : '';
+    return `<tr>
+      <td><b>#${x.id}</b></td><td>${esc(x.serverName||'-')}</td><td>${esc(x.serviceName||'-')}</td>
+      <td class="muted">${esc(x.source||'-')}</td>
+      <td><span class="badge ${x.status}">${statusText(x.status)}</span></td>
+      <td>${x.startTime||'-'}</td>
+      <td>${x.durationMs!=null ? (x.durationMs/1000).toFixed(1)+'s' : '-'}</td>
+      <td class="ops">${rollbackBtn}<button class="btn-ghost btn-sm" onclick="showDetail(${x.id})">查看</button></td>
+    </tr>`;
+  }).join('') || '<tr><td colspan=8 class="empty"><div class="big">📋</div>还没有部署记录，去「一键部署」发起第一次部署</td></tr>';
+  histTotal = r.totalPages || 1;
+  $('pg-info').textContent = `第 ${page+1} / ${histTotal} 页 · 共 ${r.totalElements} 条`;
+  $('pg-prev').disabled = page === 0;
+  $('pg-next').disabled = page + 1 >= histTotal;
+}
+function statusText(s) {
+  return s === 'SUCCESS' ? '成功' : s === 'FAILED' ? '失败' : s === 'ROLLED_BACK' ? '已回滚' : '进行中';
+}
+function changePage(d) { if (histPage+d>=0 && histPage+d<histTotal) loadHistory(histPage+d); }
+async function showDetail(id) {
+  const r = await api('GET', `/api/deploy/records/${id}`);
+  $('detail-title').textContent = `部署详情 #${id} · ${r.serviceName}`;
+  $('detail-meta').innerHTML =
+    `<span>服务器：${esc(r.serverName)}</span><span>来源：${esc(r.source||'-')}</span>
+     <span>状态：${r.status}</span><span>开始：${r.startTime}</span>
+     <span>耗时：${r.durationMs!=null?(r.durationMs/1000).toFixed(1)+'s':'-'}</span>`;
+  $('detail-log').textContent = r.log || '(无日志)';
+  $('detail-modal').classList.add('show');
+}
+function closeDetail() { $('detail-modal').classList.remove('show'); }
+
+// ===== 初始化 =====
+loadServersForDeploy();
+</script>
+</body>
+</html>
