@@ -1,6 +1,11 @@
 # Deploy Desk · Jar 部署工作台
 
-本地运行的 Spring Boot 部署小工具，专为 Java 开发者设计：改完代码 → 浏览器点一下 → jar 自动构建、上传、重启、健康检查、失败自动回滚，全程终端风格实时日志。
+![Java](https://img.shields.io/badge/Java-17%2B-orange?logo=openjdk)
+![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.5-green)
+![License](https://img.shields.io/badge/license-MIT-blue)
+![部署方式](https://img.shields.io/badge/部署-本地单机%20·%20离线可用-lightgrey)
+
+专为没有 CI 环境的外包 / 二开项目设计的本地部署工作台：改完代码 → 浏览器点一下 → jar 自动构建、上传、重启、健康检查、失败自动回滚，全程终端风格实时日志。支持 jar 与 docker 离线镜像包，版本快照默认存本地文件夹，不依赖 MinIO。
 
 ## 为什么需要它
 
