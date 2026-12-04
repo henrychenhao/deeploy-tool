@@ -87,7 +87,7 @@ java -jar target/deploy-tool-1.0.0.jar
   docker info / docker compose version / 目录可写 / 现有容器与工作目录
     ↓
 归档旧版本
-  SFTP 下载服务器当前产物 → MinIO 归档
+  SFTP 下载服务器当前产物 → 版本库归档（默认本地文件夹，可选 MinIO）
     ↓
 上传替换
   SFTP 上传到 .uploading 临时文件
@@ -102,7 +102,7 @@ java -jar target/deploy-tool-1.0.0.jar
   命中接受状态码（200/401/...）→ ✓ 就绪
     ↓ 通过                  ↓ 超时
 登记新版本 → 部署成功      自动回滚旧版本 → 再验证
-  归档到 MinIO             标记为 ROLLED_BACK
+  归档到版本库             标记为 ROLLED_BACK
   清理超出保留数的旧版本
 ```
 
