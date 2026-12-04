@@ -12,10 +12,11 @@ spring:
       # SSE 长连接，单次部署完成前不超时；设 1 小时兜底
       request-timeout: 3600000
   datasource:
-    url: jdbc:mysql://localhost:3306/deploy_tool?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&createDatabaseIfNotExist=true
-    driver-class-name: com.mysql.cj.jdbc.Driver
-    username: root
-    password: __REMOVED__
+    # 敏感信息一律走环境变量，配置里不留明文密码
+    url: ${DEPLOY_DB_URL:jdbc:mysql://localhost:3306/deploy_tool?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&createDatabaseIfNotExist=true}
+    username: ${DEPLOY_DB_USER:root}
+    password: ${DEPLOY_DB_PASSWORD:}
+    # driver 由 Spring Boot 依据 URL 自动推断，便于用 H2 做验证
   jpa:
     hibernate:
       ddl-auto: update
@@ -29,8 +30,16 @@ spring:
 deploy-tool:
   # 数据目录：H2 库文件 + AES 密钥文件
   data-dir: ./data
+  # 版本快照目录（不配置 MinIO 时的默认版本库）
+  version-dir: ${DEPLOY_VERSION_DIR:./data/versions}
   ssh:
     # SSH 建立连接超时（毫秒）
     connect-timeout: 15000
     # 远程命令单条最长执行时间（毫秒），启动脚本一般几秒到几十秒
     command-timeout: 180000
+  auth:
+    # 面板登录；仅本地调试时可设为 false
+    enabled: ${DEPLOY_AUTH_ENABLED:true}
+    username: ${DEPLOY_AUTH_USER:admin}
+    # 留空则启动时生成随机密码并打印到日志
+    password: ${DEPLOY_AUTH_PASSWORD:}

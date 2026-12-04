@@ -2,6 +2,7 @@ package com.deploytool.web;
 
 import com.deploytool.deploy.DeployService;
 import com.deploytool.dto.Vos;
+import com.deploytool.entity.AppService;
 import com.deploytool.entity.AppVersion;
 import com.deploytool.entity.DeployRecord;
 import com.deploytool.repo.AppServiceRepo;
@@ -34,9 +35,9 @@ public class DeployController {
 
     /**
      * 发起部署。三种来源：
-     * 1) 上传 jar：multipart file
-     * 2) 自动构建：file 为空时，扫描服务配置的本地项目 target 最新 jar
-     * 3) 构建并部署：build=true，先跑 mvn 再部署本次产物
+     * 1) 上传产物：multipart file（JAR 传 .jar / 镜像部署传 .tar.gz）
+     * 2) 自动扫描：file 为空时，按部署类型扫 target 最新 jar 或 dist 最新镜像包
+     * 3) 构建并部署：build=true，先跑构建命令再部署本次产物
      */
     @PostMapping
     public Vos.Result deploy(@RequestParam Long serviceId,
@@ -47,7 +48,11 @@ public class DeployController {
             Long rid = deployService.startBuildDeploy(serviceId);
             return Vos.Result.ok(Map.of("recordId", rid));
         }
-        Path jarFile;
+        AppService app = appRepo.findById(serviceId)
+                .orElseThrow(() -> new IllegalArgumentException("服务不存在: " + serviceId));
+        boolean docker = app.isDocker();
+
+        Path artifactFile;
         String sourceDesc;
         boolean deleteAfter;
 
@@ -56,31 +61,48 @@ public class DeployController {
             Path uploads = Paths.get("data", "uploads");
             Files.createDirectories(uploads);
             String safeName = file.getOriginalFilename();
-            if (safeName == null || safeName.isBlank() || !safeName.endsWith(".jar")) {
-                return Vos.Result.fail("请上传 .jar 文件");
+            String rejectMsg = docker
+                    ? "镜像部署请上传离线镜像包（.tar.gz / .tgz / .tar）"
+                    : "jar 部署请上传 .jar 文件";
+            if (safeName == null || safeName.isBlank() || !artifactNameOk(safeName, docker)) {
+                return Vos.Result.fail(rejectMsg);
             }
-            jarFile = uploads.resolve(UUID.randomUUID() + "-" + safeName);
-            file.transferTo(jarFile.toFile());
-            sourceDesc = "上传 jar: " + safeName + " (" + readable(file.getSize()) + ")";
+            artifactFile = uploads.resolve(UUID.randomUUID() + "-" + safeName);
+            file.transferTo(artifactFile.toFile());
+            sourceDesc = (docker ? "上传镜像包: " : "上传 jar: ") + safeName
+                    + " (" + readable(file.getSize()) + ")";
             deleteAfter = true;
         } else {
-            // 自动构建场景：根据服务配置的本地项目路径扫描 target 最新 jar
-            var b = appRepo.findById(serviceId)
-                    .map(s -> deployService.findLatestBuild(s.getLocalProjectPath()).orElse(null))
-                    .orElse(null);
+            // 自动扫描场景：按部署类型找本次要推的产物
+            var b = deployService.findLatestArtifact(app).orElse(null);
             if (b == null) {
-                return Vos.Result.fail("未配置本地项目路径或未找到构建产物，请配置 localProjectPath 或上传 jar 文件");
+                return Vos.Result.fail(docker
+                        ? "未在 " + app.getLocalProjectPath() + "/dist 下找到镜像包（*.tar.gz）。"
+                        + "先执行 ./package-image.sh --as-image，或直接上传镜像包"
+                        : "未配置本地项目路径或未找到构建产物，请配置 localProjectPath 或上传 jar 文件");
             }
-            jarFile = Paths.get(b.absolutePath());
-            if (!Files.exists(jarFile)) {
-                return Vos.Result.fail("构建文件不存在: " + jarFile);
+            artifactFile = Paths.get(b.absolutePath());
+            if (!Files.exists(artifactFile)) {
+                return Vos.Result.fail("构建文件不存在: " + artifactFile);
             }
-            sourceDesc = "自动构建: " + b.fileName() + " (" + readable(b.size()) + ", " + b.buildTime() + ")";
+            sourceDesc = "自动扫描: " + b.fileName() + " (" + readable(b.size()) + ", " + b.buildTime() + ")";
             deleteAfter = false;
         }
 
-        Long recordId = deployService.startDeploy(serviceId, jarFile, sourceDesc, deleteAfter);
+        Long recordId = deployService.startDeploy(serviceId, artifactFile, sourceDesc, deleteAfter);
         return Vos.Result.ok(Map.of("recordId", recordId));
+    }
+
+    /** 按部署类型校验上传文件名，避免把构建上下文包当镜像包传上去（docker load 会直接报错）。 */
+    private static boolean artifactNameOk(String name, boolean docker) {
+        String n = name.toLowerCase(java.util.Locale.ROOT);
+        if (!docker) {
+            return n.endsWith(".jar");
+        }
+        if (n.contains("-offline")) {
+            return false;
+        }
+        return n.endsWith(".tar.gz") || n.endsWith(".tgz") || n.endsWith(".tar");
     }
 
     /** 回滚：用指定版本的本地快照重新部署 */

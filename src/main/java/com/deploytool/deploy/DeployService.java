@@ -40,7 +40,16 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
 /**
- * 部署编排：上传 -> 备份 -> 原子替换 -> 重启，全程 SSE 推流。
+ * 部署编排：上传 -> 备份 -> 原子替换 -> 发布，全程 SSE 推流。
+ * <p>
+ * 两种部署类型共用同一条流水线，只有两处不同：
+ * <ul>
+ *   <li><b>产物扫描</b>：JAR 看 {@code target/*.jar}，DOCKER 看 {@code dist/*image*.tar.gz}；</li>
+ *   <li><b>发布动作</b>：JAR 执行启动脚本，DOCKER 先 {@code docker load} 再
+ *       {@code docker compose up -d}（绝不带 {@code --build}，见 {@link #rebuildCompose}）。</li>
+ * </ul>
+ * 归档、上传、原子替换、健康检查、失败自动回滚、版本登记全部一致——所以镜像包
+ * 和 jar 一样能"回滚到上一版"：把上一版的 tar.gz 重新 load 进去即可。
  * <p>
  * 并发约束：同一服务同一时刻只允许一个部署任务。
  */
@@ -59,6 +68,10 @@ public class DeployService {
 
     @Value("${deploy-tool.data-dir:./data}")
     private String dataDir;
+
+    /** 本地版本库根目录；MinIO 未配置时所有快照都放这里。 */
+    @Value("${deploy-tool.version-dir:./data/versions}")
+    private String versionDir;
 
     @Value("${deploy-tool.ssh.command-timeout:180000}")
     private long commandTimeout;
@@ -88,6 +101,16 @@ public class DeployService {
 
     // ====== 自动构建扫描 ======
 
+    /** 按服务类型挑最新产物：JAR → target 下最新 jar；DOCKER → dist 下最新镜像包。 */
+    public Optional<LatestBuild> findLatestArtifact(AppService app) {
+        if (app == null) {
+            return Optional.empty();
+        }
+        return app.isDocker()
+                ? findLatestImage(app.getLocalProjectPath())
+                : findLatestBuild(app.getLocalProjectPath());
+    }
+
     /** 扫描本地项目 target 下最新的 jar（排除 sources/javadoc） */
     public Optional<LatestBuild> findLatestBuild(String localProjectPath) {
         if (localProjectPath == null || localProjectPath.isBlank()) {
@@ -97,20 +120,48 @@ public class DeployService {
         if (!Files.isDirectory(target)) {
             return Optional.empty();
         }
-        try (Stream<Path> files = Files.list(target)) {
+        return newestMatching(target, p -> {
+            String n = p.getFileName().toString();
+            return n.endsWith(".jar")
+                    && !n.contains("-sources") && !n.contains("-javadoc") && !n.contains("-tests");
+        });
+    }
+
+    /**
+     * 扫描 {@code dist/} 下最新的镜像包。
+     * <p>排除基础镜像包（{@code node-*-alpine-*}）与构建上下文包（{@code *-offline*}）：
+     * 前者 load 进去是 node 官方镜像，后者没有镜像层，{@code docker load} 会直接失败。
+     */
+    public Optional<LatestBuild> findLatestImage(String localProjectPath) {
+        if (localProjectPath == null || localProjectPath.isBlank()) {
+            return Optional.empty();
+        }
+        Path dist = Paths.get(localProjectPath, "dist");
+        if (!Files.isDirectory(dist)) {
+            return Optional.empty();
+        }
+        return newestMatching(dist, p -> {
+            String n = p.getFileName().toString().toLowerCase(java.util.Locale.ROOT);
+            return (n.endsWith(".tar.gz") || n.endsWith(".tgz") || n.endsWith(".tar"))
+                    && !n.contains("-offline") && !n.startsWith("node-");
+        });
+    }
+
+    private Optional<LatestBuild> newestMatching(Path dir, java.util.function.Predicate<Path> filter) {
+        try (Stream<Path> files = Files.list(dir)) {
             return files
-                    .filter(p -> p.getFileName().toString().endsWith(".jar"))
-                    .filter(p -> {
-                        String n = p.getFileName().toString();
-                        return !n.contains("-sources") && !n.contains("-javadoc") && !n.contains("-tests");
-                    })
-                    .max(Comparator.comparingLong(p -> {
-                        try {
-                            return Files.getLastModifiedTime(p).toMillis();
-                        } catch (IOException e) {
-                            return 0L;
-                        }
-                    }))
+                    .filter(Files::isRegularFile)
+                    .filter(filter)
+                    // 名字带 -image 的优先（同目录里可能还有其它 tar.gz）
+                    .max(Comparator
+                            .comparing((Path p) -> p.getFileName().toString().contains("-image"))
+                            .thenComparingLong(p -> {
+                                try {
+                                    return Files.getLastModifiedTime(p).toMillis();
+                                } catch (IOException e) {
+                                    return 0L;
+                                }
+                            }))
                     .map(p -> new LatestBuild(
                             p.getFileName().toString(),
                             p.toAbsolutePath().toString(),
@@ -118,7 +169,7 @@ public class DeployService {
                             tryReadTime(p)
                     ));
         } catch (IOException e) {
-            log.warn("扫描 target 失败: {}", target, e);
+            log.warn("扫描产物目录失败: {}", dir, e);
             return Optional.empty();
         }
     }
@@ -172,7 +223,8 @@ public class DeployService {
         if (app.getBuildCommand() == null || app.getBuildCommand().isBlank()) {
             throw new IllegalStateException("该服务未配置构建命令");
         }
-        if (!buildService.isConfigured()) {
+        // 镜像打包（package-image.sh）只依赖 docker，不需要 Maven/JAVA_HOME
+        if (!app.isDocker() && !buildService.isConfigured()) {
             throw new IllegalStateException("构建环境未配置，请到配置管理页填写 Maven 与 JAVA_HOME");
         }
         return startTask(app, null, "构建并部署: " + app.getBuildCommand(), false, null,
@@ -258,28 +310,35 @@ public class DeployService {
         try {
             // 0) 构建（构建并部署模式）：成功才继续，失败直接终止
             if (buildCommand != null) {
-                jarFile = buildService.runBuild(app, buildCommand, stream::log);
+                jarFile = app.isDocker()
+                        ? buildService.runImageBuild(app, buildCommand, stream::log)
+                        : buildService.runBuild(app, buildCommand, stream::log);
                 stream.log("构建完成，开始部署");
             }
 
             String password = crypto.decrypt(server.getPasswordEnc());
             stream.log("==== 部署开始 " + now() + " ====");
             stream.log("服务器: " + server.getName() + " (" + server.getHost() + ":" + server.getPort() + ")");
-            stream.log("服务  : " + app.getName());
+            stream.log("服务  : " + app.getName() + "  [" + app.deployTypeLabel() + "]");
             stream.log("目录  : " + app.getDeployDir());
-            stream.log("目标文件: " + app.getJarName());
+            stream.log(app.isDocker() ? "目标镜像包: " + app.getJarName() : "目标文件: " + app.getJarName());
             stream.log("来源  : " + sourceDesc);
 
             session = ssh.openSession(server.getHost(), server.getPort(), server.getUsername(), password);
             stream.log("SSH 连接成功");
+
+            if (app.isDocker()) {
+                // docker 环境问题（守护进程没起、没有 compose、当前用户没权限）先暴露，
+                // 别等到把 70MB 镜像推上去才失败
+                probeDocker(session, server, app, stream);
+            }
 
             String dir = app.getDeployDir();
             String jar = app.getJarName();
             String remoteJar = dir + "/" + jar;
 
             // 1) 归档服务器当前版本（MinIO 优先；未配置 MinIO 时降级本地快照）
-            if (ssh.remoteFileExists(session, remoteJar)) {
-                if (minio.isConfigured()) {
+            if (ssh.remoteFileExists(session, remoteJar)) {                if (minio.isConfigured()) {
                     Path tmp = tmpFile(jar);
                     stream.log("归档服务器当前版本 -> MinIO...");
                     ssh.sftpDownload(session, remoteJar, tmp, (done, total) ->
@@ -311,6 +370,11 @@ public class DeployService {
                     old.setDeployTime(LocalDateTime.now());
                     archivedOld = versionRepo.save(old);
                 }
+            } else if (app.isDocker()) {
+                // 接手一个「手工部署过、但服务器上没有镜像包文件」的服务时走这里。
+                // 不归档的话，本次部署就是"零回滚点"：健康检查失败时既没有文件可退回，
+                // 也没有镜像可重载。用 docker save 把正在跑的镜像导出成可回滚版本。
+                archivedOld = archiveRunningImage(session, server, app, stream);
             }
 
             // 2) 上传到临时文件
@@ -330,8 +394,8 @@ public class DeployService {
             }
             stream.log("文件已替换");
 
-            // 4) 重启（可选 sudo 提权）
-            restartService(session, server, app, stream);
+            // 4) 发布（JAR=执行启动脚本；DOCKER=docker load + compose up -d）
+            releaseRemote(session, server, app, stream);
 
             // 5) 健康检查（配置了地址才做）
             boolean healthOk = true;
@@ -433,30 +497,318 @@ public class DeployService {
         }
     }
 
-    /** 重启服务（可选 sudo 提权），失败抛异常 */
+    // ====== 发布动作（两种部署类型的唯一分叉点） ======
+
+    /** 把服务器上已替换好的产物"生效"：jar 走启动脚本，镜像走 load + compose up。 */
+    private void releaseRemote(Session session, ServerNode server, AppService app,
+                               DeployStream stream) throws Exception {
+        if (app.isDocker()) {
+            dockerRelease(session, server, app, stream);
+        } else {
+            restartService(session, server, app, stream);
+        }
+    }
+
+    /** 重启 jar 服务（可选 sudo 提权），失败抛异常 */
     private void restartService(Session session, ServerNode server, AppService app,
                                 DeployStream stream) throws Exception {
-        String dir = app.getDeployDir();
-        String startCmd = app.getStartCommand();
-        boolean useSudo = Boolean.TRUE.equals(server.getSudoEnabled())
-                && server.getSudoPwdEnc() != null && !server.getSudoPwdEnc().isEmpty();
-        String fullCmd;
-        if (useSudo) {
-            stream.log("执行重启(sudo -i): " + startCmd);
-            String sudoPwd = crypto.decrypt(server.getSudoPwdEnc());
-            // sudo -i 会切到 root home，cd 必须包在 sudo 里面执行
-            fullCmd = "echo " + quote(sudoPwd)
-                    + " | sudo -S -p '' -i bash -c "
-                    + quote("cd " + quote(dir) + " && " + startCmd);
-        } else {
-            stream.log("执行重启: " + startCmd);
-            fullCmd = "cd " + quote(dir) + " && " + startCmd;
-        }
-        int restartExit = ssh.execCommand(session, fullCmd, commandTimeout, stream::log);
+        String startCmd = app.getStartCommand() == null || app.getStartCommand().isBlank()
+                ? "sh start.sh" : app.getStartCommand();
+        stream.log("执行重启" + (usesSudo(server) ? "(sudo -i)" : "") + ": " + startCmd);
+        int restartExit = execInDir(session, server, app.getDeployDir(), startCmd,
+                commandTimeout, stream::log);
         stream.log("(重启命令退出码 " + restartExit + ")");
         if (restartExit != 0) {
             throw new IOException("重启命令退出码非0: " + restartExit);
         }
+    }
+
+    /**
+     * 镜像发布：docker load → 校验镜像标签 → docker compose up -d → compose ps。
+     *
+     * <p>顺序有讲究：<b>先 load 再 up</b>。反过来 compose 会先按旧镜像把容器拉起来，
+     * 再被 load 覆盖，最后跑的是旧代码，而日志显示"成功"。
+     */
+    private void dockerRelease(Session session, ServerNode server, AppService app,
+                               DeployStream stream) throws Exception {
+        String dir = app.getDeployDir();
+        String imageFile = app.getJarName();
+
+        // 1) compose / .env 随包一起推：镜像换了编排文件还是旧的，是最常见的"部署成功但没变化"
+        uploadSidecarFile(session, app, app.getComposeFile(), stream);
+        uploadSidecarFile(session, app, app.getEnvFile(), stream);
+
+        // 2) docker load（tar.gz 可以直接喂给 load，不需要先解压）
+        stream.log("导入镜像: docker load -i " + imageFile);
+        int loadExit = execInDir(session, server, dir,
+                "docker load -i " + quote(imageFile), commandTimeout, stream::log);
+        if (loadExit != 0) {
+            throw new IOException("docker load 失败（退出码 " + loadExit + "）。"
+                    + "常见原因：包不是镜像（是构建上下文/基础镜像包）、包不完整、"
+                    + "或镜像架构与服务器不符（在 Apple Silicon 上打包没钉 linux/amd64）");
+        }
+
+        // 3) 校验镜像标签：标签对不上时 compose 会安静地继续用旧镜像
+        verifyLoadedImage(session, server, app, stream);
+
+        // 4) compose up -d（v1/v2 自动适配，且强制去掉 --build）
+        String startCmd = composeUpCommand(session, server, app, stream);
+        stream.log("启动容器: " + startCmd);
+        int upExit = execInDir(session, server, dir, startCmd, commandTimeout, stream::log);
+        if (upExit != 0) {
+            throw new IOException("容器启动失败（退出码 " + upExit + "）。"
+                    + "看上面 stderr：端口被占、环境变量缺失、镜像架构不符都会在这里暴露");
+        }
+
+        // 5) 打印容器状态（不致命，纯粹让人一眼看到 Up/Exited）
+        StringBuilder ps = new StringBuilder();
+        String composeCmd = startCmd.contains("docker-compose") ? "docker-compose" : "docker compose";
+        execInDir(session, server, dir, composeCmd + " ps", 20000, line -> {
+            ps.append(line).append('\n');
+            stream.log("[ps] " + line);
+        });
+    }
+
+    /** 确认 load 进来的镜像标签存在，并打印镜像 ID 与架构。 */
+    private void verifyLoadedImage(Session session, ServerNode server, AppService app,
+                                   DeployStream stream) throws Exception {
+        String image = app.getImageName();
+        if (image == null || image.isBlank()) {
+            stream.log("提示: 未配置 imageName，跳过镜像标签校验");
+            return;
+        }
+        StringBuilder out = new StringBuilder();
+        int code = execInDir(session, server, app.getDeployDir(),
+                "docker image inspect " + quote(image) + " --format '{{.Id}} {{.Architecture}}'",
+                20000, out::append);
+        String v = out.toString().trim();
+        if (code != 0 || v.isEmpty()) {
+            throw new IOException("导入后找不到镜像 " + image + "。"
+                    + "说明镜像包里的 tag 和服务配置的 imageName 不一致——"
+                    + "改 imageName，或让打包脚本输出同一个 tag");
+        }
+        stream.log("镜像就绪: " + image + " → " + v);
+    }
+
+    /**
+     * 生成 compose 启动命令。
+     * <p>两个必须处理的现场问题：
+     * <ol>
+     *   <li><b>绝不带 --build</b>：离线镜像包场景下 {@code up -d --build} 会在
+     *       {@code load metadata} 卡住（现场 registry-mirrors 常是坏的）。
+     *       这里主动剥掉并提示，而不是让它挂在那里。</li>
+     *   <li><b>compose v1/v2 差异</b>：老服务器只有 {@code docker-compose}，
+     *       新装的是 {@code docker compose}。探测一次再决定用哪个。</li>
+     * </ol>
+     */
+    private String composeUpCommand(Session session, ServerNode server, AppService app,
+                                    DeployStream stream) throws Exception {
+        String cmd = app.getStartCommand() == null ? "" : app.getStartCommand().trim();
+        if (cmd.isEmpty()) {
+            cmd = "docker compose up -d";
+        }
+        if (cmd.contains("--build")) {
+            cmd = cmd.replaceAll("\\s*--build\\b", "").trim();
+            stream.log("已忽略 --build：离线镜像包部署不需要构建，"
+                    + "现场带 --build 会卡在 load metadata（拉不到基础镜像）");
+        }
+
+        StringBuilder out = new StringBuilder();
+        execInDir(session, server, app.getDeployDir(),
+                "docker compose version >/dev/null 2>&1 && echo COMPOSE_V2 || true; "
+                        + "docker-compose version >/dev/null 2>&1 && echo COMPOSE_V1 || true",
+                20000, out::append);
+        String v = out.toString();
+
+        if (!v.contains("COMPOSE_V2") && !v.contains("COMPOSE_V1")) {
+            throw new IOException("服务器上没有 docker compose（v1/v2 都没有）。"
+                    + "装 docker-compose 插件，或改用 docker run 脚本并相应修改启动命令");
+        }
+        if (!v.contains("COMPOSE_V2") && cmd.startsWith("docker compose")) {
+            String swapped = cmd.replaceFirst("^docker compose", "docker-compose");
+            stream.log("服务器只有 docker-compose v1，命令改为: " + swapped);
+            return swapped;
+        }
+        return cmd;
+    }
+
+    /**
+     * docker 环境预检：守护进程可达 + compose 可用。
+     * <p>放在推送镜像之前，是因为"推完 70MB 才发现服务器没装 docker"是最浪费时间的失败。
+     */
+    private void probeDocker(Session session, ServerNode server, AppService app,
+                             DeployStream stream) throws Exception {
+        StringBuilder out = new StringBuilder();
+        execInDir(session, server, app.getDeployDir(),
+                "docker info >/dev/null 2>&1 && echo DOCKER_OK || echo DOCKER_FAIL; "
+                        + "docker compose version >/dev/null 2>&1 && echo COMPOSE_V2 || true; "
+                        + "docker-compose version >/dev/null 2>&1 && echo COMPOSE_V1 || true",
+                30000, out::append);
+        String v = out.toString();
+        if (!v.contains("DOCKER_OK")) {
+            throw new IOException("服务器上 docker 不可用（守护进程没起，或当前用户不在 docker 组）。"
+                    + "用 sudo 提权，或把 SSH 用户加入 docker 组");
+        }
+        if (v.contains("COMPOSE_V2")) {
+            stream.log("预检通过: docker 可用，compose 为 v2（docker compose）");
+        } else if (v.contains("COMPOSE_V1")) {
+            stream.log("预检通过: docker 可用，compose 为 v1（docker-compose）");
+        } else {
+            throw new IOException("服务器上 docker 可用但没有 compose 插件，无法 up -d");
+        }
+    }
+
+    /** 在服务器上、指定目录内执行命令（自动处理 sudo 提权）。返回退出码。 */
+    private int execInDir(Session session, ServerNode server, String dir, String cmd,
+                          long timeoutMs, java.util.function.Consumer<String> logLine) throws Exception {
+        if (cmd == null || cmd.isBlank()) {
+            return 0;
+        }
+        String full;
+        if (usesSudo(server)) {
+            String sudoPwd = crypto.decrypt(server.getSudoPwdEnc());
+            // sudo -i 会切到 root home，cd 必须包在 sudo 里面执行
+            full = "echo " + quote(sudoPwd) + " | sudo -S -p '' -i bash -c "
+                    + quote("cd " + quote(dir) + " && " + cmd);
+        } else {
+            full = "cd " + quote(dir) + " && " + cmd;
+        }
+        return ssh.execCommand(session, full, timeoutMs, logLine);
+    }
+
+    /** 是否对该服务器启用 sudo 提权。 */
+    private boolean usesSudo(ServerNode server) {
+        return Boolean.TRUE.equals(server.getSudoEnabled())
+                && server.getSudoPwdEnc() != null && !server.getSudoPwdEnc().isEmpty();
+    }
+
+    /**
+     * 上传随镜像一起下发的文本文件（compose / .env）。
+     * <p>只在「配置了 + 本地存在」时才传：不配置就表示服务器上那份才是准的。
+     */
+    private void uploadSidecarFile(Session session, AppService app, String localRel,
+                                   DeployStream stream) throws Exception {
+        if (localRel == null || localRel.isBlank()) {
+            return;
+        }
+        if (app.getLocalProjectPath() == null || app.getLocalProjectPath().isBlank()) {
+            // 纯上传模式（没有本地项目）也可能配了 composeFile，这种情况下没有源文件可传
+            stream.log("提示: 未配置本地项目路径，跳过上传 " + localRel + "（沿用服务器上已有的那份）");
+            return;
+        }
+        Path local = Paths.get(app.getLocalProjectPath(), localRel);
+        if (!Files.isRegularFile(local)) {
+            stream.log("提示: 本地未找到 " + local + "，跳过上传（沿用服务器上已有的那份）");
+            return;
+        }
+        String name = local.getFileName().toString();
+        String remote = app.getDeployDir() + "/" + name;
+        stream.log("上传编排文件: " + name + " -> " + remote);
+        ssh.sftpUpload(session, local, remote, (d, t) -> stream.progress(d, t));
+        if ("docker-compose.yml".equals(name) || "docker-compose.yaml".equals(name)
+                || "compose.yml".equals(name) || "compose.yaml".equals(name)) {
+            return;
+        }
+        stream.log("警告: " + name + " 不是 compose 的默认文件名，"
+                + "启动命令里要显式写 -f " + name + "，否则 compose 找不到它");
+    }
+
+    /**
+     * 把服务器上正在运行的镜像导出成一份可回滚的版本（仅镜像部署、且没有旧包文件时）。
+     *
+     * <p>场景：某个服务是别人手工 {@code docker load + up} 部署的，服务器上没有 tar.gz，
+     * 工具第一次接手时既没有文件可归档、也没有版本记录。此时如果新版本健康检查失败，
+     * 用户就会「部署一次、丢一个能用的版本」——所以这里用 {@code docker save} 反推。
+     *
+     * <p>整段是 best-effort：镜像名没配、没有容器在跑、save 失败，都只告警不中断部署。
+     * 理由：归档失败不该阻止一次本来可以成功的部署，但日志要明确写出"本次没有回滚点"。
+     */
+    private AppVersion archiveRunningImage(Session session, ServerNode server, AppService app,
+                                           DeployStream stream) {
+        try {
+            return doArchiveRunningImage(session, server, app, stream);
+        } catch (Exception e) {
+            // 归档是"有更好、没有也能部署"的动作：不能因为导出旧镜像失败就把整次部署干掉
+            stream.log("警告: 导出运行中镜像失败（" + e.getMessage()
+                    + "），本次部署没有可回滚的旧版本");
+            log.warn("归档运行中镜像失败 service={}", app.getName(), e);
+            return null;
+        }
+    }
+
+    private AppVersion doArchiveRunningImage(Session session, ServerNode server, AppService app,
+                                             DeployStream stream) throws Exception {
+        String image = app.getImageName();
+        if (image == null || image.isBlank()) {
+            stream.log("提示: 服务器上没有旧镜像包，且未配置 imageName，本次部署没有可回滚的旧版本");
+            return null;
+        }
+        String dir = app.getDeployDir();
+        StringBuilder list = new StringBuilder();
+        execInDir(session, server, dir, "docker ps --format '{{.Names}}|{{.Image}}' 2>/dev/null || true",
+                20000, line -> list.append(line).append('\n'));
+        boolean running = false;
+        for (String line : list.toString().split("\n")) {
+            String[] parts = line.trim().split("\\|", 2);
+            if (parts.length == 2 && parts[1].trim().equals(image)) {
+                running = true;
+                break;
+            }
+        }
+        if (!running) {
+            stream.log("提示: 没有容器在用 " + image + "，本次部署没有可回滚的旧版本");
+            return null;
+        }
+
+        String tmpName = ".rollback-" + timestamp() + ".tar.gz";
+        stream.log("服务器上已有运行中的 " + image + "，导出为可回滚版本（docker save）...");
+        int code = execInDir(session, server, dir,
+                "docker save " + quote(image) + " | gzip > " + quote(tmpName),
+                Math.max(commandTimeout, 300000), stream::log);
+        if (code != 0) {
+            stream.log("警告: docker save 失败（退出码 " + code + "），本次部署没有可回滚的旧版本");
+            return null;
+        }
+        String remoteTmp = dir + "/" + tmpName;
+        Path local = tmpFile(app.getJarName());
+        AppVersion old = null;
+        try {
+            stream.log("下载导出的旧镜像...");
+            ssh.sftpDownload(session, remoteTmp, local, (d, t) -> stream.progress(d, t));
+            if (minio.isConfigured()) {
+                String objectKey = minioObjectKey(app.getId(), app.getJarName());
+                minio.upload(local, objectKey);
+                stream.log("已归档到 MinIO: " + objectKey);
+                old = new AppVersion();
+                old.setServiceId(app.getId());
+                old.setObjectKey(objectKey);
+            } else {
+                Path snapshot = snapshotPath(app, app.getJarName());
+                Files.createDirectories(snapshot.getParent());
+                Files.copy(local, snapshot, StandardCopyOption.REPLACE_EXISTING);
+                stream.log("已归档到本地: " + snapshot.getFileName());
+                old = new AppVersion();
+                old.setServiceId(app.getId());
+                old.setLocalFilePath(snapshot.toAbsolutePath().toString());
+            }
+            old.setSize(tryReadSize(local));
+            old.setSource("部署前归档（运行中镜像 docker save）");
+            old.setIsCurrent(false);
+            old.setDeployTime(LocalDateTime.now());
+            old = versionRepo.save(old);
+            stream.log("回滚点已就绪: 版本 #" + old.getId());
+        } finally {
+            try {
+                Files.deleteIfExists(local);
+            } catch (IOException ignore) {
+            }
+            try {
+                execInDir(session, server, dir, "rm -f " + quote(tmpName), 20000, line -> {
+                });
+            } catch (Exception ignore) {
+            }
+        }
+        return old;
     }
 
     /** 部署后在服务器上轮询健康检查，命中接受状态码即就绪 */
@@ -526,14 +878,15 @@ public class DeployService {
             String dir = app.getDeployDir();
             String jar = app.getJarName();
             String tmpName = "." + jar + ".uploading";
-            stream.log("上传回滚版本 jar…");
+            stream.log("上传回滚版本" + (app.isDocker() ? "镜像包" : " jar") + "…");
             ssh.sftpUpload(session, localJar, dir + "/" + tmpName, (d, t) -> stream.progress(d, t));
             int mvExit = ssh.execCommand(session, "cd " + quote(dir)
                     + " && mv -f " + quote(tmpName) + " " + quote(jar), 20000, stream::log);
             if (mvExit != 0) {
                 throw new IOException("回滚替换文件失败，退出码 " + mvExit);
             }
-            restartService(session, server, app, stream);
+            // 镜像回滚 = 把旧 tar.gz 重新 load 覆盖同名 tag，再 up -d 重建容器
+            releaseRemote(session, server, app, stream);
             // 回滚后再确认一次
             if (app.getHealthCheckUrl() != null && !app.getHealthCheckUrl().isBlank()) {
                 boolean ok = runHealthCheck(session, app, stream);
@@ -562,16 +915,187 @@ public class DeployService {
         }
     }
 
-    // ====== 版本管理 ======
+    // ====== 预检（只读） ======
 
-    /** 本地版本库目录：{dataDir}/versions/{serviceId}（MinIO 未配置时的降级目录） */
-    private Path versionsDir(Long serviceId) {
-        return Paths.get(dataDir, "versions", String.valueOf(serviceId));
+    /**
+     * 部署前预检：SSH 通不通、docker 与 compose 有没有、目录在不在且可写、
+     * 健康检查地址当前返回什么。全程只读，不推文件、不重启容器。
+     *
+     * <p>为什么值得单独做：镜像部署的失败点几乎都在这些前提上，而且都不便宜——
+     * 推一次 70MB 才报"docker 没权限"，或者 up -d 后才发现端口被占。
+     * 预检把这些提前到 5 秒内暴露。
+     */
+    public List<String> precheck(Long serviceId) {
+        AppService app = appRepo.findById(serviceId)
+                .orElseThrow(() -> new IllegalArgumentException("服务不存在: " + serviceId));
+        ServerNode server = serverRepo.findById(app.getServerId())
+                .orElseThrow(() -> new IllegalArgumentException("服务器不存在"));
+
+        List<String> lines = new ArrayList<>();
+        lines.add("服务: " + app.getName() + "  [" + app.deployTypeLabel() + "]");
+        lines.add("服务器: " + server.getName() + " (" + server.getHost() + ":" + server.getPort() + ")");
+        lines.add("目录: " + app.getDeployDir());
+        lines.add("sudo 提权: " + (usesSudo(server) ? "启用" : "未启用"));
+
+        Session session = null;
+        try {
+            String pwd = crypto.decrypt(server.getPasswordEnc());
+            session = ssh.openSession(server.getHost(), server.getPort(), server.getUsername(), pwd);
+            lines.add("SSH: ✓ 连接成功");
+
+            // 部署目录
+            StringBuilder dirOut = new StringBuilder();
+            execInDir(session, server, "/",
+                    "test -d " + quote(app.getDeployDir()) + " && echo DIR_OK || echo DIR_MISSING",
+                    15000, dirOut::append);
+            boolean dirExists = dirOut.toString().contains("DIR_OK");
+            lines.add("部署目录: " + (dirExists ? "✓ 存在" : "✗ 不存在（首次部署前先 mkdir -p）"));
+            if (dirExists) {
+                StringBuilder w = new StringBuilder();
+                execInDir(session, server, app.getDeployDir(),
+                        "test -w . && echo WRITABLE || echo READONLY", 15000, w::append);
+                lines.add("目录可写: " + (w.toString().contains("WRITABLE") ? "✓ 是" : "✗ 否（sudo/属主问题）"));
+            }
+
+            // docker 环境（只对镜像部署有意义）
+            if (app.isDocker()) {
+                StringBuilder out = new StringBuilder();
+                execInDir(session, server, dirExists ? app.getDeployDir() : "/",
+                        "docker info >/dev/null 2>&1 && echo DOCKER_OK || echo DOCKER_FAIL; "
+                                + "docker compose version >/dev/null 2>&1 && echo COMPOSE_V2 || true; "
+                                + "docker-compose version >/dev/null 2>&1 && echo COMPOSE_V1 || true",
+                        30000, out::append);
+                String v = out.toString();
+                lines.add("docker: " + (v.contains("DOCKER_OK")
+                        ? "✓ 可用" : "✗ 不可用（守护进程没起，或用户不在 docker 组）"));
+                lines.add("compose: " + (v.contains("COMPOSE_V2") ? "✓ v2（docker compose）"
+                        : v.contains("COMPOSE_V1") ? "✓ v1（docker-compose）" : "✗ 未安装"));
+                if (app.getImageName() != null && !app.getImageName().isBlank()) {
+                    StringBuilder img = new StringBuilder();
+                    int c = execInDir(session, server, dirExists ? app.getDeployDir() : "/",
+                            "docker image inspect " + quote(app.getImageName())
+                                    + " --format '{{.Id}}' 2>/dev/null || echo NOT_FOUND",
+                            20000, img::append);
+                    lines.add("目标镜像: " + (c == 0 && !img.toString().contains("NOT_FOUND")
+                            ? "已在服务器上 " + app.getImageName() + "（本次会覆盖同名 tag）"
+                            : "服务器上还没有 " + app.getImageName()));
+                    lines.addAll(reportRunningContainers(session, server, app));
+                }
+            }
+
+            // 健康检查地址（当前状态）
+            if (app.getHealthCheckUrl() != null && !app.getHealthCheckUrl().isBlank()) {
+                StringBuilder hc = new StringBuilder();
+                ssh.execCommand(session, "curl -s -o /dev/null -w '%{http_code}' --max-time 5 "
+                                + quote(app.getHealthCheckUrl()) + " 2>/dev/null",
+                        15000, hc::append);
+                String code = hc.toString().trim();
+                lines.add("健康检查: " + app.getHealthCheckUrl() + " → HTTP "
+                        + (code.isEmpty() ? "000（连不上，服务可能还没起）" : code));
+            } else {
+                lines.add("健康检查: 未配置（部署后不会自动验证，也不会自动回滚）");
+            }
+        } catch (Exception e) {
+            lines.add("✗ 预检中断: " + (e.getMessage() == null ? e.toString() : e.getMessage()));
+        } finally {
+            ssh.closeSession(session);
+        }
+        return lines;
     }
 
-    /** 快照文件路径：{dataDir}/versions/{serviceId}/{时间戳}-{jarName} */
+    /**
+     * 找出正在用目标镜像跑的容器，并报告它的 compose 工作目录。
+     *
+     * <p>这条是为了「接管一个已经手工部署过的服务」：容器已经在跑，但 compose 文件
+     * 在哪个目录、是不是 compose 起的，只有 inspect 的 label 知道。
+     * 部署目录填错时，{@code docker compose up -d} 会在另一个目录新建一套容器，
+     * 表现为"部署成功但旧容器还在跑、端口没换"——最难查的一类。
+     */
+    private List<String> reportRunningContainers(Session session, ServerNode server, AppService app) {
+        List<String> out = new ArrayList<>();
+        String image = app.getImageName();
+        if (image == null || image.isBlank()) {
+            return out;
+        }
+        try {
+            StringBuilder list = new StringBuilder();
+            // 注意：execCommand 的回调是「逐行」给的，不带换行符。这里要按行解析，
+            // 必须自己补 '\n'，否则多行会粘成一行（表现为只认到第一个容器）。
+            execInDir(session, server, "/",
+                    "docker ps --format '{{.Names}}|{{.Image}}' 2>/dev/null || true",
+                    20000, line -> list.append(line).append('\n'));
+            List<String> names = new ArrayList<>();
+            for (String line : list.toString().split("\n")) {
+                String[] parts = line.trim().split("\\|", 2);
+                if (parts.length == 2 && parts[1].trim().equals(image)) {
+                    names.add(parts[0].trim());
+                }
+            }
+            if (names.isEmpty()) {
+                out.add("运行中容器: 没有容器在用 " + image + "（下面列出服务器上正在跑的容器，便于核对）");
+                int shown = 0;
+                for (String line : list.toString().split("\n")) {
+                    String t = line.trim();
+                    if (t.isEmpty() || !t.contains("|")) {
+                        continue;
+                    }
+                    out.add("  · " + t.replace("|", "  ←  "));
+                    if (++shown >= 10) {
+                        out.add("  · …");
+                        break;
+                    }
+                }
+                return out;
+            }
+            for (String name : names) {
+                StringBuilder info = new StringBuilder();
+                execInDir(session, server, "/",
+                        "docker inspect " + quote(name)
+                                + " --format '{{index .Config.Labels \"com.docker.compose.project.working_dir\"}}'",
+                        20000, line -> info.append(line).append('\n'));
+                String workDir = info.toString().trim();
+                out.add("运行中容器: " + name + " → compose 工作目录 "
+                        + (workDir.isEmpty() ? "未知（不是 compose 起的，或是 docker run）" : workDir));
+
+                // 大屏最容易踩的坑：PUBLIC_BASE_URL 写成 127.0.0.1 时，健康检查照样 200，
+                // 但远程用户打开产物是白屏。这里只读这一个变量，不打印其它环境变量。
+                StringBuilder pub = new StringBuilder();
+                execInDir(session, server, "/",
+                        "docker inspect " + quote(name)
+                                + " --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null "
+                                + "| grep '^PUBLIC_BASE_URL=' || true",
+                        20000, line -> pub.append(line).append('\n'));
+                String publicBase = pub.toString().trim();
+                if (!publicBase.isEmpty()) {
+                    String val = publicBase.substring(publicBase.indexOf('=') + 1);
+                    boolean loopback = val.contains("127.0.0.1") || val.contains("localhost");
+                    out.add("  PUBLIC_BASE_URL=" + val + (loopback
+                            ? "  ⚠ 本机地址：远程浏览器打开大屏产物会白屏，改成 http://<服务器IP> 或反代域名"
+                            : "  ✓"));
+                }
+            }
+        } catch (Exception e) {
+            out.add("运行中容器: 查询失败（" + e.getMessage() + "）");
+        }
+        return out;
+    }
+
+    // ====== 版本管理 ======
+
+    /** 本地版本库目录：{versionDir}/{serviceId}（默认 ./data/versions/{serviceId}） */
+    private Path versionsDir(Long serviceId) {
+        return Paths.get(versionDir, String.valueOf(serviceId));
+    }
+
+    /** 快照文件路径：{versionDir}/{serviceId}/{时间戳}-{jarName}；目录不存在时自动创建 */
     private Path snapshotPath(AppService app, String jarName) {
-        return versionsDir(app.getId()).resolve(timestamp() + "-" + jarName);
+        Path dir = versionsDir(app.getId());
+        try {
+            Files.createDirectories(dir);
+        } catch (IOException e) {
+            throw new IllegalStateException("无法创建本地版本目录 " + dir + ": " + e.getMessage(), e);
+        }
+        return dir.resolve(timestamp() + "-" + jarName);
     }
 
     /** MinIO 对象 key：versions/{serviceId}/{时间戳}-{jarName} */

@@ -29,12 +29,18 @@ public class Vos {
 
     /** 服务配置（请求与响应共用） */
     public static record AppServiceVo(
-            Long id, Long serverId, String name, String jarName, String deployDir,
+            Long id, Long serverId, String name, String deployType, String jarName, String deployDir,
             String startCommand, Boolean backupEnabled, Integer keepVersions,
             String localProjectPath, String buildCommand,
+            String imageName, String composeFile, String envFile,
             String healthCheckUrl, String healthCheckCodes,
             Integer healthTimeoutSec, Boolean autoRollback, String remark,
             String createTime, String updateTime) {
+
+        /** 前端渲染用：镜像部署与 jar 部署的字段标签不同。 */
+        public boolean docker() {
+            return "DOCKER".equalsIgnoreCase(deployType == null ? "" : deployType.trim());
+        }
     }
 
     /** 本地最新构建扫描结果 */

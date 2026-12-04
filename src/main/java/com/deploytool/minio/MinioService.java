@@ -28,9 +28,18 @@ public class MinioService {
         return configRepo.findById(MinioConfig.DEFAULT_ID).orElse(null);
     }
 
+    /** 四项都齐全才算启用，避免半截配置导致部署中途报 MinIO 错误。 */
     public boolean isConfigured() {
         MinioConfig c = getConfig();
-        return c != null && c.getEndpoint() != null && !c.getEndpoint().isBlank();
+        return c != null
+                && hasText(c.getEndpoint())
+                && hasText(c.getAccessKey())
+                && hasText(c.getSecretKeyEnc())
+                && hasText(c.getBucket());
+    }
+
+    private static boolean hasText(String s) {
+        return s != null && !s.isBlank();
     }
 
     private MinioClient client(MinioConfig cfg) throws Exception {

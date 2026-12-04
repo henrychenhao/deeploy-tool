@@ -6,8 +6,8 @@ import lombok.Data;
 import java.time.LocalDateTime;
 
 /**
- * MinIO 版本库配置（单行记录，id 恒为 1）。
- * jar 版本快照统一存放在 MinIO，不占本地磁盘也不占服务器磁盘。
+ * MinIO 版本库配置（单行记录，id 恒为 1，可选）。
+ * 不配置时版本快照存本地 version-dir；配置后归档到 MinIO。
  */
 @Data
 @Entity
@@ -19,18 +19,15 @@ public class MinioConfig {
     @Id
     private Long id = DEFAULT_ID;
 
-    /** 如 http://minio.example.com:9000 */
-    @Column(nullable = false)
+    /** 如 http://minio.example.com:9000；留空表示不使用 MinIO，改存本地文件夹 */
     private String endpoint;
 
-    @Column(nullable = false)
     private String accessKey;
 
     /** AES-GCM 加密存储 */
-    @Column(nullable = false, length = 512)
+    @Column(length = 512)
     private String secretKeyEnc;
 
-    @Column(nullable = false)
     private String bucket;
 
     private LocalDateTime createTime;

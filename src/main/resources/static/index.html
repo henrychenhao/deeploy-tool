@@ -340,7 +340,7 @@
       <div class="logo-mark">⬇</div>
       <div>
         <div class="logo-text">部署工作台</div>
-        <div class="logo-sub">Jar Deploy Desk</div>
+        <div class="logo-sub">Jar / Docker Deploy Desk</div>
       </div>
     </div>
     <nav>
@@ -353,8 +353,11 @@
       <div class="nav-item" data-tab="history" onclick="switchTab('history')">
         <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg></span><span>部署历史</span>
       </div>
+      <div class="nav-item" data-tab="audit" onclick="switchTab('audit')">
+        <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h12"/><path d="M8 12h12"/><path d="M8 18h12"/><circle cx="4" cy="6" r="1.2" fill="currentColor" stroke="none"/><circle cx="4" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="4" cy="18" r="1.2" fill="currentColor" stroke="none"/></svg></span><span>操作审计</span>
+      </div>
     </nav>
-    <div class="sidebar-foot"><span><span class="dot"></span> 本机运行</span><span>v1.0</span></div>
+    <div class="sidebar-foot"><span><span class="dot"></span> 本机运行</span><span id="user-label"></span><button class="btn-ghost btn-sm" onclick="logout()">退出</button><span>v1.0</span></div>
   </aside>
 
   <!-- ===== 主内容 ===== -->
@@ -364,7 +367,7 @@
     <section id="tab-deploy">
       <div class="page-head">
         <h1>一键部署</h1>
-        <p>选服务器与服务 → 选择 jar 来源 → 开始部署，全程实时日志输出</p>
+        <p>选服务器与服务 → 选择产物来源 → 开始部署，全程实时日志输出（jar 包 / docker 离线镜像包）</p>
       </div>
 
       <div class="card">
@@ -379,10 +382,10 @@
             <select id="d-service" onchange="onServiceChange()"><option value="">请选择服务</option></select>
           </div>
           <div class="field">
-            <label>jar 来源</label>
+            <label>产物来源</label>
             <div class="radio-group">
               <label><input type="radio" name="src" value="build" onchange="onSrcChange()"> 构建并部署</label>
-              <label><input type="radio" name="src" value="auto" checked onchange="onSrcChange()"> 自动构建</label>
+              <label><input type="radio" name="src" value="auto" checked onchange="onSrcChange()"> 自动扫描</label>
               <label><input type="radio" name="src" value="upload" onchange="onSrcChange()"> 上传文件</label>
             </div>
           </div>
@@ -397,9 +400,9 @@
 
         <div id="auto-box" style="display:none;margin-top:14px">
           <div class="field">
-            <label>最新构建</label>
+            <label>最新产物</label>
             <div style="display:flex;gap:10px;align-items:center">
-              <span id="auto-info" class="muted">点击右侧按钮扫描本地 target 目录</span>
+              <span id="auto-info" class="muted">点击右侧按钮扫描本地产物目录（jar: target，镜像: dist）</span>
               <button class="btn-ghost btn-sm" onclick="scanLatestBuild()">🔍 扫描</button>
             </div>
           </div>
@@ -407,7 +410,7 @@
 
         <div id="upload-box" style="display:none;margin-top:14px">
           <div class="field">
-            <label>选择 jar 文件</label>
+            <label id="upload-label">选择产物文件</label>
             <input type="file" id="d-file" accept=".jar" onchange="onFilePick()">
             <div id="file-info" class="muted" style="margin-top:4px"></div>
           </div>
@@ -418,6 +421,7 @@
         <hr class="sep">
         <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
           <button id="btn-deploy" class="btn-deploy" onclick="startDeploy()">开始部署</button>
+          <button class="btn-ghost" onclick="runPrecheck()">🩺 预检</button>
           <button class="btn-ghost" onclick="clearLog()">清空日志</button>
           <span id="deploy-status" class="muted"></span>
         </div>
@@ -451,7 +455,7 @@
     <section id="tab-config" style="display:none">
       <div class="page-head">
         <h1>配置管理</h1>
-        <p>一个「服务器」= 一个项目环境；服务器下挂多个「服务」（jar 部署目标）。密码 AES 加密落库，永不回传。</p>
+        <p>一个「服务器」= 一个项目环境；服务器下挂多个「服务」（jar 包或 docker 镜像包部署目标）。密码 AES 加密落库，永不回传。</p>
       </div>
 
       <div class="card">
@@ -469,7 +473,7 @@
       </div>
 
       <div class="card">
-        <h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18.5a4.2 4.2 0 0 1-.6-8.36A5.6 5.6 0 0 1 17.4 9.7 3.6 3.6 0 0 1 17 18.5H7z"/></svg> MinIO 版本库 <span class="sub">jar 版本归档中心</span></h2>
+        <h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18.5a4.2 4.2 0 0 1-.6-8.36A5.6 5.6 0 0 1 17.4 9.7 3.6 3.6 0 0 1 17 18.5H7z"/></svg> MinIO 版本库 <span class="sub">可选；不配置就存本地文件夹，无需额外环境</span></h2>
         <div class="form-grid">
           <div class="field"><label>Endpoint</label><input type="text" id="m-endpoint" placeholder="http://minio.example.com:9000"></div>
           <div class="field"><label>AccessKey</label><input type="text" id="m-ak" placeholder="access key"></div>
@@ -479,6 +483,7 @@
         <div style="margin-top:14px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <button class="btn-primary" onclick="saveMinio()">保存配置</button>
           <button class="btn-ghost" onclick="testMinio()">测试连接</button>
+          <button class="btn-ghost" onclick="clearMinio()">清空配置 · 改用本地文件夹</button>
           <span id="minio-status" class="muted"></span>
         </div>
       </div>
@@ -513,7 +518,7 @@
       </div>
 
       <div class="card">
-        <h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 8L12 3.5 3.5 8 12 12.5 20.5 8z"/><path d="M3.5 8v8L12 20.5 20.5 16V8"/><path d="M12 12.5v8"/></svg> 服务列表 <span class="sub">一个服务 = 一个 jar 部署目标</span></h2>
+        <h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 8L12 3.5 3.5 8 12 12.5 20.5 8z"/><path d="M3.5 8v8L12 20.5 20.5 16V8"/><path d="M12 12.5v8"/></svg> 服务列表 <span class="sub">一个服务 = 一个 jar 或一个 docker 镜像包</span></h2>
         <div style="display:flex;gap:10px;margin-bottom:12px">
           <div class="field">
             <label>按服务器过滤</label>
@@ -521,21 +526,38 @@
           </div>
         </div>
         <table>
-          <thead><tr><th>名称</th><th>所属服务器</th><th>目录</th><th>jar名</th><th>启动命令</th><th>保留版本</th><th>健康检查</th><th>构建</th><th>操作</th></tr></thead>
+          <thead><tr><th>名称</th><th>类型</th><th>所属服务器</th><th>目录</th><th>产物名</th><th>启动命令</th><th>保留版本</th><th>健康检查</th><th>构建</th><th>操作</th></tr></thead>
           <tbody id="service-tbody"></tbody>
         </table>
         <hr class="sep">
         <h2 id="service-form-title">新增服务</h2>
+        <div class="hint" style="margin-bottom:18px">
+          <b>部署类型怎么选</b>：Spring Boot 打出来的 jar 选 <b>JAR</b>；
+          大屏 / 边车这类「docker save 出来的镜像包」选 <b>DOCKER</b>。
+          镜像部署的流水线是 <code>docker load -i 包</code> → <code>docker compose up -d</code>，
+          并且会主动忽略 <code>--build</code>（离线包场景带 --build 会卡在 load metadata）。
+        </div>
         <div class="form-grid">
           <div class="field"><label>所属服务器 *</label><select id="a-server"></select></div>
-          <div class="field"><label>服务名 *</label><input type="text" id="a-name" placeholder="ERP服务"></div>
-          <div class="field"><label>部署目录 *</label><input type="text" id="a-dir" placeholder="/opt/app/erp"></div>
-          <div class="field"><label>jar 名 *</label><input type="text" id="a-jar" placeholder="erp-service.jar"></div>
-          <div class="field"><label>启动命令</label><input type="text" id="a-cmd" value="sh start.sh"></div>
+          <div class="field"><label>服务名 *</label><input type="text" id="a-name" placeholder="大屏服务"></div>
+          <div class="field"><label>部署类型 *</label>
+            <select id="a-type" onchange="onTypeChange()">
+              <option value="JAR">JAR（jar 包 + 启动脚本）</option>
+              <option value="DOCKER">DOCKER（离线镜像包 + compose）</option>
+            </select>
+          </div>
+          <div class="field"><label>部署目录 *</label><input type="text" id="a-dir" placeholder="/opt/sctel-ai/dashboard-mcp-service"></div>
+          <div class="field"><label id="a-artifact-label">jar 名 *</label><input type="text" id="a-jar" placeholder="erp-service.jar"></div>
+          <div class="field"><label id="a-cmd-label">启动命令</label><input type="text" id="a-cmd" value="sh start.sh"></div>
           <div class="field"><label>保留版本数</label><input type="number" id="a-keep" value="5" min="1" max="20"></div>
-          <div class="field" style="grid-column: 1/-1"><label>本地项目路径（选填，用于自动构建）</label><input type="text" id="a-local" placeholder="/Users/you/projects/erp-service"></div>
-          <div class="field" style="grid-column: 1/-1"><label>构建命令（选配，勾选「构建并部署」时执行）</label><input type="text" id="a-build" placeholder="mvn clean install -DskipTests -Dmaven.pmd.skip=true -Dcheckstyle.skip=true -Dpmd.skip=true"></div>
-          <div class="field" style="grid-column: 1/-1"><label>健康检查地址（选填，在服务器上探测；如 http://localhost:9036/wms/api/actuator/health）</label><input type="text" id="a-health" placeholder="http://localhost:9036/wms/api/actuator/health"></div>
+          <div class="field" style="grid-column: 1/-1"><label>本地项目路径（选填，用于自动扫描/构建）</label><input type="text" id="a-local" placeholder="/Users/you/projects/erp-service"></div>
+          <div class="field" style="grid-column: 1/-1"><label id="a-build-label">构建命令（选配，勾选「构建并部署」时执行）</label><input type="text" id="a-build" placeholder="mvn clean install -DskipTests -Dmaven.pmd.skip=true -Dcheckstyle.skip=true -Dpmd.skip=true"></div>
+
+          <div class="field docker-only" style="display:none;grid-column: 1/-1"><label>镜像全名（load 之后校验标签用，如 sctel/dashboard-mcp:1.0.0）</label><input type="text" id="a-image" placeholder="sctel/dashboard-mcp:1.0.0"></div>
+          <div class="field docker-only" style="display:none"><label>compose 文件（相对项目路径）</label><input type="text" id="a-compose" placeholder="docker-compose.yml"></div>
+          <div class="field docker-only" style="display:none"><label>环境变量文件（相对项目路径）</label><input type="text" id="a-env" placeholder=".env"></div>
+
+          <div class="field" style="grid-column: 1/-1"><label>健康检查地址（选填，在服务器上探测；如 http://localhost:9036/wms/api/actuator/health）</label><input type="text" id="a-health" placeholder="http://localhost:3000/health"></div>
           <div class="field"><label>接受状态码（逗号分隔）</label><input type="text" id="a-health-codes" placeholder="200 或 200,401（鉴权拦截也算存活）"></div>
           <div class="field"><label>健康等待时长（秒）</label><input type="number" id="a-health-timeout" value="120" min="10" max="600"></div>
           <div class="field"><label>失败自动回滚</label>
@@ -571,6 +593,25 @@
       </div>
     </section>
 
+    <!-- ===== 操作审计 ===== -->
+    <section id="tab-audit" style="display:none">
+      <div class="page-head">
+        <h1>操作审计</h1>
+        <p>记录登录、部署、回滚与配置变更等写操作。只保留元数据，不记录密码或请求体。</p>
+      </div>
+      <div class="card">
+        <table>
+          <thead><tr><th>时间</th><th>操作人</th><th>方法</th><th>路径</th><th>状态</th><th>耗时</th><th>来源 IP</th><th>结果</th></tr></thead>
+          <tbody id="audit-tbody"></tbody>
+        </table>
+        <div class="pagination">
+          <button class="btn-ghost btn-sm" id="audit-prev" onclick="loadAudit(auditPage-1)">上一页</button>
+          <span id="audit-info"></span>
+          <button class="btn-ghost btn-sm" id="audit-next" onclick="loadAudit(auditPage+1)">下一页</button>
+          <button class="btn-ghost btn-sm" onclick="loadAudit(auditPage)">刷新</button>
+        </div>
+      </div>
+    </section>
   </main>
 </div>
 
@@ -594,6 +635,10 @@ async function api(method, url, body) {
   if (body instanceof FormData) { opt.body = body; }
   else if (body) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
   const res = await fetch(url, opt);
+  if (res.status === 401 && !url.startsWith('/api/auth/')) {
+    location.href = '/login.html';
+    throw new Error('未登录或登录已过期');
+  }
   const text = await res.text();
   let data; try { data = text ? JSON.parse(text) : null; } catch { data = text; }
   if (!res.ok) throw new Error((data && data.message) || ('HTTP ' + res.status));
@@ -614,6 +659,7 @@ function switchTab(name) {
   $('tab-' + name).style.display = '';
   if (name === 'config') { loadServersAll(); loadCfgServerFilter(); loadServices(); loadMinio(); loadBuildCfg(); }
   if (name === 'history') { loadHistory(0); }
+  if (name === 'audit') { loadAudit(0); }
 }
 
 // ===== 终端状态 =====
@@ -624,7 +670,7 @@ function setTerminal(status, text) {
 }
 
 // ===== 一键部署 =====
-let servers = [], services = [];
+let servers = [], services = [], deployServices = [];
 
 async function loadServersForDeploy() {
   try {
@@ -640,14 +686,41 @@ function onServerChange() {
 }
 async function loadServicesForServer(sid) {
   const sel = $('d-service');
-  if (!sid) { sel.innerHTML = '<option value="">请选择服务</option>'; $('d-service-info').textContent=''; hideVersions(); return; }
+  if (!sid) {
+    sel.innerHTML = '<option value="">请选择服务</option>';
+    deployServices = []; $('d-service-info').textContent = ''; hideVersions(); return;
+  }
   const list = await api('GET', '/api/apps?serverId=' + sid);
+  deployServices = list;
   sel.innerHTML = '<option value="">请选择服务</option>' + list.map(s =>
-    `<option value="${s.id}">${s.name}</option>`).join('');
+    `<option value="${s.id}">${s.name}${s.deployType === 'DOCKER' ? ' · docker' : ''}</option>`).join('');
+  syncDeployUI();
 }
 function onServiceChange() {
+  syncDeployUI();
   const sid = +$('d-service').value;
   if (sid) { loadVersions(sid); } else { hideVersions(); }
+}
+function currentDeployService() {
+  return deployServices.find(x => x.id === +$('d-service').value);
+}
+/** 选中服务后，把「产物来源」区的文案/文件类型/扫描提示切换成该服务的部署类型 */
+function syncDeployUI() {
+  const s = currentDeployService();
+  const docker = !!(s && s.deployType === 'DOCKER');
+  $('d-service-info').innerHTML = s
+    ? `类型 <b>${docker ? 'DOCKER' : 'JAR'}</b> · 目录 <code>${esc(s.deployDir)}</code>`
+      + ` · 产物 <code>${esc(s.jarName)}</code>`
+      + (s.healthCheckUrl ? ` · 健康检查 ${esc(s.healthCheckUrl)}` : ' · <span style="color:#b45309">未配健康检查</span>')
+    : '';
+  $('d-file').accept = docker ? '.tar.gz,.tgz,.tar' : '.jar';
+  $('upload-label').textContent = docker ? '选择离线镜像包（.tar.gz）' : '选择 jar 文件';
+  $('build-info').textContent = docker
+    ? '将执行该服务配置的打包命令（如 ./package-image.sh --as-image），成功后部署本次生成的镜像包'
+    : '将执行该服务配置的构建命令，成功后自动部署本次产物（带新鲜度校验，绝不部署旧包）';
+  $('auto-info').textContent = docker
+    ? '点击右侧按钮扫描 dist 目录下的镜像包'
+    : '点击右侧按钮扫描 target 目录下的 jar';
 }
 function onSrcChange() {
   const v = document.querySelector('input[name=src]:checked').value;
@@ -665,6 +738,23 @@ async function scanLatestBuild() {
   const r = await api('GET', `/api/apps/${sid}/latest-build`);
   if (!r.ready) { $('auto-info').textContent = r.message; return; }
   $('auto-info').innerHTML = `✅ <b>${esc(r.fileName)}</b>（${r.sizeReadable}，构建于 ${r.buildTime}）`;
+}
+/** 部署前预检：只读检查 SSH/docker/compose/目录/健康检查，提前暴露环境问题 */
+async function runPrecheck() {
+  const sid = +$('d-service').value;
+  if (!sid) { alert('请先选择服务'); return; }
+  clearLog();
+  appendLog('==== 预检开始（只读，不改服务器） ====');
+  setTerminal('running', '预检中…');
+  try {
+    const lines = await api('POST', `/api/apps/${sid}/precheck`);
+    (lines || []).forEach(l => appendLog(l));
+    appendLog('==== 预检结束 ====');
+    setTerminal('idle', '预检完成');
+  } catch (e) {
+    appendLog('❌ 预检失败: ' + e.message);
+    setTerminal('fail', '预检失败');
+  }
 }
 
 // ===== 版本管理 =====
@@ -835,13 +925,27 @@ async function saveMinio() {
     secretKey: $('m-sk').value,
     bucket: $('m-bucket').value.trim()
   };
-  if (!body.endpoint || !body.accessKey || !body.bucket) { alert('Endpoint/AccessKey/Bucket 必填'); return; }
+  if (!body.endpoint) { alert('Endpoint 留空表示关闭 MinIO，请点「清空配置」按钮'); return; }
+  if (!body.accessKey || !body.bucket) { alert('AccessKey/Bucket 必填'); return; }
   try {
     const r = await api('POST', '/api/minio/config', body);
-    $('minio-status').textContent = '已保存 ✓';
-    $('minio-status').style.color = 'var(--ok)';
+    $('minio-status').textContent = r.message || '已保存 ✓';
+    $('minio-status').style.color = r.configured ? 'var(--ok)' : 'var(--muted)';
     $('m-sk').value = '';
   } catch (e) { alert('保存失败: ' + e.message); }
+}
+async function clearMinio() {
+  if (!confirm('关闭 MinIO，之后版本快照改存本地文件夹？已存到 MinIO 的旧版本不会被删除，但关闭后将无法回滚它们。')) return;
+  try {
+    const r = await api('POST', '/api/minio/config',
+      { endpoint: '', accessKey: '', secretKey: '', bucket: '' });
+    $('m-endpoint').value = '';
+    $('m-ak').value = '';
+    $('m-bucket').value = '';
+    $('m-sk').value = '';
+    $('minio-status').textContent = r.message || '已切回本地文件夹';
+    $('minio-status').style.color = 'var(--muted)';
+  } catch (e) { alert('清空失败: ' + e.message); }
 }
 async function testMinio() {
   const body = {
@@ -932,20 +1036,32 @@ async function loadServices() {
   const list = await api('GET', url);
   $('service-tbody').innerHTML = list.map(s => {
     const srv = servers.find(x => x.id === s.serverId);
+    const docker = s.deployType === 'DOCKER';
     const health = s.healthCheckUrl
       ? `<span class="tag-ok" title="${esc(s.healthCheckUrl)}">已启用</span>`
       : '<span class="tag-no">未配置</span>';
     return `<tr>
-      <td><b>${esc(s.name)}</b></td><td>${srv ? esc(srv.name) : '#' + s.serverId}</td>
+      <td><b>${esc(s.name)}</b></td>
+      <td>${docker
+        ? '<span class="badge ROLLED_BACK">DOCKER</span>'
+        : '<span class="badge SUCCESS">JAR</span>'}</td>
+      <td>${srv ? esc(srv.name) : '#' + s.serverId}</td>
       <td class="muted">${esc(s.deployDir)}</td><td>${esc(s.jarName)}</td><td class="muted">${esc(s.startCommand)}</td>
       <td>${s.keepVersions || 5}</td><td>${health}</td>
       <td>${s.buildCommand ? '<span class="tag-ok">已配置</span>' : '<span class="tag-no">未配置</span>'}</td>
       <td class="ops">
+        <button class="btn-ghost btn-sm" onclick="precheckService(${s.id})">预检</button>
         <button class="btn-ghost btn-sm" onclick="editService(${s.id})">编辑</button>
         <button class="btn-danger btn-sm" onclick="delService(${s.id})">删除</button>
       </td>
     </tr>`;
-  }).join('') || '<tr><td colspan=9 class="empty"><div class="big">📦</div>暂无服务，在下方添加</td></tr>';
+  }).join('') || '<tr><td colspan=10 class="empty"><div class="big">📦</div>暂无服务，在下方添加</td></tr>';
+}
+async function precheckService(id) {
+  try {
+    const lines = await api('POST', `/api/apps/${id}/precheck`);
+    alert(lines.join('\n'));
+  } catch (e) { alert('预检失败: ' + e.message); }
 }
 function editService(id) {
   api('GET', '/api/apps').then(list => {
@@ -953,40 +1069,82 @@ function editService(id) {
     editServiceId = id;
     $('service-form-title').textContent = '编辑服务 #' + id;
     $('a-server').value = s.serverId; $('a-name').value = s.name;
+    $('a-type').value = s.deployType === 'DOCKER' ? 'DOCKER' : 'JAR';
     $('a-dir').value = s.deployDir; $('a-jar').value = s.jarName;
     $('a-cmd').value = s.startCommand;     $('a-local').value = s.localProjectPath || '';
     $('a-build').value = s.buildCommand || '';
+    $('a-image').value = s.imageName || '';
+    $('a-compose').value = s.composeFile || '';
+    $('a-env').value = s.envFile || '';
     $('a-health').value = s.healthCheckUrl || '';
     $('a-health-codes').value = s.healthCheckCodes || '';
     $('a-health-timeout').value = s.healthTimeoutSec || 120;
     $('a-auto-rollback').checked = s.autoRollback !== false;
     $('a-remark').value = s.remark || ''; $('a-keep').value = s.keepVersions || 5;
+    onTypeChange();   // 放在赋值之后：它只清空/补默认值，不能覆盖已有配置
     $('service-form-title').scrollIntoView({behavior:'smooth', block:'center'});
   });
 }
 function resetServiceForm() {
   editServiceId = null;
   $('service-form-title').textContent = '新增服务';
-  ['a-name','a-dir','a-jar','a-local','a-remark','a-health','a-health-codes','a-build'].forEach(i => $(i).value='');
+  ['a-name','a-dir','a-jar','a-local','a-remark','a-health','a-health-codes','a-build',
+   'a-image','a-compose','a-env'].forEach(i => $(i).value='');
+  $('a-type').value = 'JAR';
   $('a-cmd').value = 'sh start.sh'; $('a-keep').value = 5;
   $('a-health-timeout').value = 120;
   $('a-auto-rollback').checked = true;
   if ($('a-server').options[0]) $('a-server').selectedIndex = 0;
+  onTypeChange();
+}
+/** 部署类型切换：显示/隐藏 docker 专用字段，并换标签与占位符（不动用户已填的值） */
+function onTypeChange() {
+  const docker = $('a-type').value === 'DOCKER';
+  document.querySelectorAll('.docker-only').forEach(el => el.style.display = docker ? '' : 'none');
+  $('a-artifact-label').textContent = docker ? '镜像包文件名 *（服务器上保留的名字）' : 'jar 名 *';
+  $('a-cmd-label').textContent = docker ? '启动命令（compose）' : '启动命令';
+  $('a-build-label').textContent = docker
+    ? '打包命令（选配，如 ./package-image.sh --as-image）'
+    : '构建命令（选配，勾选「构建并部署」时执行）';
+  if (docker) {
+    if ($('a-jar').value.endsWith('.jar')) $('a-jar').value = '';
+    if (!$('a-cmd').value || $('a-cmd').value === 'sh start.sh') $('a-cmd').value = 'docker compose up -d';
+    if (!$('a-compose').value) $('a-compose').value = 'docker-compose.yml';
+    if (!$('a-env').value) $('a-env').value = '.env';
+    if (!$('a-health').value) $('a-health').value = 'http://127.0.0.1:3000/health';
+    $('a-jar').placeholder = 'dashboard-mcp-1.0.0-image-amd64.tar.gz';
+    $('a-build').placeholder = './package-image.sh --as-image';
+    $('a-dir').placeholder = '/opt/sctel-ai/dashboard-mcp-service';
+  } else {
+    if ($('a-cmd').value === 'docker compose up -d') $('a-cmd').value = 'sh start.sh';
+    $('a-jar').placeholder = 'erp-service.jar';
+    $('a-build').placeholder = 'mvn clean install -DskipTests ...';
+    $('a-dir').placeholder = '/opt/app/erp';
+  }
 }
 async function saveService() {
   const body = {
     id: editServiceId, serverId: +$('a-server').value,
-    name: $('a-name').value.trim(), deployDir: $('a-dir').value.trim(),
-    jarName: $('a-jar').value.trim(), startCommand: $('a-cmd').value.trim() || 'sh start.sh',
+    name: $('a-name').value.trim(), deployType: $('a-type').value,
+    deployDir: $('a-dir').value.trim(),
+    jarName: $('a-jar').value.trim(), startCommand: $('a-cmd').value.trim(),
     keepVersions: +$('a-keep').value || 5, localProjectPath: $('a-local').value.trim(),
     buildCommand: $('a-build').value.trim(),
+    imageName: $('a-image').value.trim(),
+    composeFile: $('a-compose').value.trim(),
+    envFile: $('a-env').value.trim(),
     healthCheckUrl: $('a-health').value.trim(),
     healthCheckCodes: $('a-health-codes').value.trim(),
     healthTimeoutSec: +$('a-health-timeout').value || 120,
     autoRollback: $('a-auto-rollback').checked,
     remark: $('a-remark').value.trim()
   };
-  if (!body.serverId || !body.name || !body.deployDir || !body.jarName) { alert('所属服务器/服务名/目录/jar名 必填'); return; }
+  if (!body.serverId || !body.name || !body.deployDir || !body.jarName) {
+    alert('所属服务器/服务名/目录/产物名 必填'); return;
+  }
+  if (body.deployType === 'DOCKER' && !body.imageName) {
+    if (!confirm('没填镜像全名，部署后无法校验 load 进来的标签是否正确（标签不对时 compose 会静默复用旧镜像）。继续？')) return;
+  }
   try {
     if (editServiceId) await api('PUT', `/api/apps/${editServiceId}`, body);
     else { delete body.id; await api('POST', '/api/apps', body); }
@@ -1036,8 +1194,45 @@ async function showDetail(id) {
 }
 function closeDetail() { $('detail-modal').classList.remove('show'); }
 
+// ===== 登录与审计 =====
+async function checkAuth() {
+  try {
+    const me = await api('GET', '/api/auth/me');
+    if (!me.loggedIn) { location.href = '/login.html'; return false; }
+    $('user-label').textContent = me.username || '';
+    return true;
+  } catch (e) {
+    location.href = '/login.html';
+    return false;
+  }
+}
+async function logout() {
+  try { await api('POST', '/api/auth/logout'); } catch (e) { /* 已失效则直接跳转 */ }
+  location.href = '/login.html';
+}
+let auditPage = 0;
+async function loadAudit(page) {
+  auditPage = Math.max(0, page);
+  const r = await api('GET', `/api/audit/logs?page=${auditPage}&size=20`);
+  $('audit-tbody').innerHTML = r.content.map(a => `<tr>
+    <td>${esc(a.time || '-')}</td><td>${esc(a.username || '-')}</td>
+    <td>${esc(a.method || '-')}</td><td class="muted">${esc(a.path || '-')}</td>
+    <td>${esc(a.status)}</td><td>${a.durationMs != null ? (a.durationMs/1000).toFixed(2)+'s' : '-'}</td>
+    <td>${esc(a.ip || '-')}</td>
+    <td><span class="badge ${a.outcome === 'SUCCESS' ? 'SUCCESS' : 'FAILED'}">${a.outcome === 'SUCCESS' ? '成功' : '失败'}</span></td>
+  </tr>`).join('') || '<tr><td colspan=8 class="empty"><div class="big">📋</div>暂无审计记录</td></tr>';
+  $('audit-info').textContent = `第 ${auditPage+1} / ${Math.max(1, r.totalPages)} 页 · 共 ${r.totalElements} 条`;
+  $('audit-prev').disabled = auditPage === 0;
+  $('audit-next').disabled = auditPage + 1 >= r.totalPages;
+}
+
 // ===== 初始化 =====
-loadServersForDeploy();
+checkAuth().then(ok => {
+  if (!ok) return;
+  loadServersForDeploy();
+  // 先把 docker 专用字段收起来，并补上默认占位符
+  onTypeChange();
+});
 </script>
 </body>
 </html>
